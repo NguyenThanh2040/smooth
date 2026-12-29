@@ -349,10 +349,6 @@ impl<'a, 'p> Ui<'a, 'p> {
         if !shown.is_empty() {
             self.text(&shown, rect(a.x - shift, a.y, a.w + shift + 1000.0, a.h), size, 400, self.c.text);
         }
-        if let Some((l, r)) = preedit {
-            let y = a.cy() + size * 0.65;
-            self.p.fill(rect(a.x + l - shift, y, (r - l).max(2.0), 1.5), 0.75, self.c.accent.alpha(0.85));
-        }
         self.p.unclip();
         if on {
             self.out.caret = Some(rect(a.x + caret - shift, a.cy() - size * 0.7, 1.6, size * 1.4));

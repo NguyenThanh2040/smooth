@@ -530,6 +530,10 @@ impl State {
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
     }
+    /// What a search field shows, including text the input method is still composing.
+    pub fn query(&self, f: Field) -> String {
+        self.drafts.get(&f).map_or_else(String::new, |t| t.display_text())
+    }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
     }

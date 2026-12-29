@@ -127,7 +127,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.stash = Default::default();
             }
             st.field = Some(Field::Clips);
-            st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
+            st.clips = st.stash.find(&st.query(Field::Clips), st.sort);
             st.selected = st.newest();
             match name {
                 "shot" => What::Shot,

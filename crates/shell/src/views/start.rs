@@ -29,7 +29,7 @@ fn listed(st: &State) -> &[smooth_platform::apps::App] {
     }
 }
 fn searching(st: &State) -> bool {
-    !st.draft(Field::Search).trim().is_empty()
+    !st.query(Field::Search).trim().is_empty()
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -152,7 +152,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
     let mut side = a.cut_right(a.w * 0.4);
     a.cut_right(14.0);
     if st.results.is_empty() {
-        ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
+        ui.empty(a, g::SEARCH, tr("Nothing found"), &st.query(Field::Search));
         return;
     }
     for (i, h) in st.results.iter().take(ROWS).enumerate() {
