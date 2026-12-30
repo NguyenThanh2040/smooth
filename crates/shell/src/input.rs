@@ -1361,29 +1361,27 @@ impl App {
         }
         let Some(f) = self.st.field else { return };
         self.show_focus(None);
+        let was = self.st.query(f);
         match ime {
             win::Ime::Preedit(s, cursor) => {
                 self.st.drafts.entry(f).or_default().set_preedit(&s, cursor);
                 self.dirty |= topic::EDIT;
-                // Searching goes along with a word that is still being put together.
-                self.edited(f);
             }
             win::Ime::Commit(s) => {
-                let changed = !s.is_empty();
                 self.st.drafts.entry(f).or_default().commit_preedit(&s);
                 self.dirty |= topic::EDIT;
-                if changed {
-                    self.edited(f);
-                }
             }
             win::Ime::End => {
                 if let Some(t) = self.st.drafts.get_mut(&f) {
                     if t.preedit.take().is_some() {
                         self.dirty |= topic::EDIT;
-                        self.edited(f);
                     }
                 }
             }
+        }
+        // Searching goes along with a word that is still being put together. Once it is finished it has been looked for already.
+        if self.st.query(f) != was {
+            self.edited(f);
         }
     }
     pub fn typed(&mut self, c: char) {
