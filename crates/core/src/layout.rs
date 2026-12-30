@@ -80,6 +80,19 @@ pub fn follow_room(window: Sides, old: Sides, new: Sides, most: i32) -> Option<S
     (old != new && least >= 0 && largest <= most && largest - least <= 2).then(|| std::array::from_fn(|i| window[i] + new[i] - old[i]))
 }
 
+/// Where a window goes that lies partly below a bar at `edge` of the `room` for windows: beside it, and no larger than the
+/// room if its size can be changed. Otherwise it is at least the beginning of it that is seen, with the title. `None` if it
+/// is not below the bar, or nothing would help.
+pub fn clear_of(window: Sides, room: Sides, edge: Edge, resizable: bool) -> Option<Sides> {
+    let (from, to) = if edge.upright() { (0, 2) } else { (1, 3) };
+    let below = if edge.last() { window[to] > room[to] } else { window[from] < room[from] };
+    let len = (window[to] - window[from]).min(if resizable { room[to] - room[from] } else { i32::MAX });
+    let mut new = window;
+    new[from] = if edge.last() { (room[to] - len).max(room[from]) } else { room[from] };
+    new[to] = new[from] + len;
+    (below && new != window).then_some(new)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Item<K> {
     pub kind: K,
@@ -302,6 +315,23 @@ mod tests {
         assert_eq!(follow_room([100, 100, 900, 700], taskbar, all, 20), None);
         assert_eq!(follow_room([-8, -8, 1288, 1400], taskbar, all, 20), None);
         assert_eq!(follow_room([-8, -8, 2568, 1400], taskbar, taskbar, 20), None);
+    }
+    #[test]
+    fn a_window_that_opens_below_the_bar_moves_off_it() {
+        let room = [0, 0, 1920, 1020];
+        // Up, or smaller as well if it is higher than the room.
+        assert_eq!(clear_of([100, 400, 900, 1060], room, Edge::Bottom, true), Some([100, 360, 900, 1020]));
+        assert_eq!(clear_of([0, 4, 1724, 1070], room, Edge::Bottom, true), Some([0, 0, 1724, 1020]));
+        // One of a fixed size shows its title, and is left alone when it does already.
+        assert_eq!(clear_of([0, 4, 1724, 1070], room, Edge::Bottom, false), Some([0, 0, 1724, 1066]));
+        assert_eq!(clear_of([0, 0, 1724, 1066], room, Edge::Bottom, false), None);
+        // It is not below the bar, though it may hang over another edge.
+        assert_eq!(clear_of([100, 400, 900, 1020], room, Edge::Bottom, true), None);
+        assert_eq!(clear_of([-300, -20, 900, 700], room, Edge::Bottom, true), None);
+        // The other edges, on a screen to the left of the main one, too.
+        assert_eq!(clear_of([100, 10, 900, 700], [0, 60, 1920, 1080], Edge::Top, true), Some([100, 60, 900, 750]));
+        assert_eq!(clear_of([-1910, 100, -1000, 700], [-1860, 0, 0, 1080], Edge::Left, true), Some([-1860, 100, -950, 700]));
+        assert_eq!(clear_of([1200, 100, 1900, 700], [0, 0, 1860, 1080], Edge::Right, true), Some([1160, 100, 1860, 700]));
     }
     #[test]
     fn who_is_away_keeps_the_place() {

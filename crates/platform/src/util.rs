@@ -408,6 +408,11 @@ pub fn cursor() -> (i32, i32) {
     }
     (p.x, p.y)
 }
+/// Does a program read the screen aloud, or say so in braille?
+pub fn screen_reader() -> bool {
+    let mut on = BOOL::default();
+    unsafe { SystemParametersInfoW(SPI_GETSCREENREADER, 0, Some(&mut on as *mut _ as _), Default::default()).is_ok() && on.as_bool() }
+}
 /// Whether a key was pressed since this was last asked, whoever has the keyboard.
 pub fn pressed(k: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(k.0 as i32) != 0 }

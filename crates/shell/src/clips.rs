@@ -20,6 +20,7 @@ use smooth_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, clipboard, keys, util, vault, wins};
 use std::rc::Rc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -78,6 +79,12 @@ pub fn sweep(stash: &Stash) {
             let _ = if p.is_dir() { std::fs::remove_dir(&p) } else { std::fs::remove_file(&p) };
         }
     });
+}
+
+/// Was a button of the mouse pressed since the last time this was asked?
+fn clicked() -> bool {
+    // Every one has to be asked, or it is remembered.
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].map(util::pressed).contains(&true)
 }
 
 impl App {
@@ -291,6 +298,59 @@ impl App {
         true
     }
 
+    // The keyboard stays where it is. A window that loses it for a moment may close what was being written in, like the new
+    // name of a file in Explorer, so the list only hears of the keys (`keys::LISTING`), until something is to be written in it.
+
+    /// Whether the list can do without the keyboard while the window `front` has it.
+    pub fn can_stay_aloof(&self, front: isize) -> bool {
+        // A screen reader reads what has the keyboard.
+        let theirs = self.game || wins::front_is_locked() || wins::fullscreen(front).is_some() || wins::beyond(front);
+        front != 0 && !theirs && keys::heard() && !util::screen_reader()
+    }
+    pub fn stay_aloof(&mut self, on: bool) {
+        self.aloof = on;
+        keys::LISTING.store(on, Relaxed);
+        if on {
+            // Clicks from before do not count.
+            clicked();
+            self.later(Tick::Aloof, 50);
+        } else {
+            self.cancel(Tick::Aloof);
+        }
+    }
+    /// Nobody tells a window without the keyboard that something else was clicked.
+    pub fn look_beside(&mut self) {
+        if !self.aloof {
+            return;
+        }
+        let (front, clicked) = (wins::foreground(), clicked());
+        if self.screens.iter().any(|s| s.input == front) {
+            return self.stay_aloof(false);
+        }
+        // Something from the list may be on its way into another program.
+        let busy = self.taking.is_some() || !matches!(self.grab, crate::input::Grab::None);
+        if !busy && (front != 0 && front != self.before() || clicked && !self.on_glass(self.pointer())) {
+            return self.close(false);
+        }
+        self.after(Tick::Aloof, 50);
+    }
+    /// A key for the list, from the window that has the keyboard.
+    pub fn list_key(&mut self, k: VIRTUAL_KEY) {
+        let Some(h) = self.shown.panel.as_ref().filter(|p| p.what == What::Clips).and_then(|p| self.screen(p.monitor)).map(|s| s.input) else { return };
+        if self.aloof {
+            let moves = matches!(k, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_PRIOR | VK_NEXT | VK_HOME | VK_END | VK_RETURN | VK_ESCAPE | VK_DELETE | VK_BACK | VK_SPACE);
+            if moves && !keys::modified() {
+                return self.key_with(k, false, false);
+            }
+            // It is to be written, and an input method may have a say in that.
+            self.stay_aloof(false);
+            win::focus(h);
+        }
+        if wins::foreground() == h {
+            keys::again(k);
+        }
+    }
+
     // Using it.
 
     /// Put it on the clipboard, if it is still there.
@@ -343,8 +403,7 @@ impl App {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
         let to = self.before();
         // Windows does not pass keys on to a program that may do more than we may.
-        let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
-        if blocked || self.run.hands_off {
+        if !wins::takes_paste(to) || wins::beyond(to) || self.run.hands_off {
             return self.copy_item(id);
         }
         // Moving up is for when nobody is looking any more.
@@ -361,7 +420,10 @@ impl App {
             if !self.put(&k) {
                 return;
             }
-            wins::activate(p.to);
+            // Beside the list it has had the keyboard all the time.
+            if wins::foreground() != p.to {
+                wins::activate(p.to);
+            }
         }
         if p.since.elapsed() > Duration::from_secs(3) || !wins::exists(p.to) {
             return self.say(tr("Copied"), tr("Ctrl+V puts it where you want it"));

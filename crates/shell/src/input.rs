@@ -343,6 +343,13 @@ impl App {
         }
     }
 
+    /// Is there something of ours at this point of the desktop?
+    pub fn on_glass(&self, (x, y): (i32, i32)) -> bool {
+        self.screens.iter().any(|s| {
+            let (x, y) = s.point(x - s.m.x, y - s.m.y);
+            s.hit(&self.st, x, y).is_some() || s.on_band(&self.st, x, y)
+        })
+    }
     /// The window on the pointer follows it, and where it would go is marked.
     pub fn haul(&mut self) {
         let Some(mut c) = self.shown.cargo else { return };
@@ -354,11 +361,7 @@ impl App {
         }
         c.at = self.last;
         let (x, y) = c.at;
-        let glass = |s: &crate::overlay::Overlay| {
-            let (x, y) = s.point(x - s.m.x, y - s.m.y);
-            s.hit(&self.st, x, y).is_some() || s.on_band(&self.st, x, y)
-        };
-        let back = c.home.contains(x as f32, y as f32) || self.screens.iter().any(glass);
+        let back = c.home.contains(x as f32, y as f32) || self.on_glass(c.at);
         c.to = if back { None } else { wins::landing(c.win, x, y) };
         self.shown.cargo = Some(c);
         if self.dirty == 0 {
@@ -726,7 +729,7 @@ impl App {
             self.resume_tray_input(h);
         }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
-        if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_)) {
+        if (self.soft || self.aloof) && button == Button::Left && matches!(spot.act, Act::Field(_)) {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
@@ -1444,7 +1447,9 @@ impl App {
     // The keyboard.
 
     fn key_down(&mut self, k: u16) {
-        let k = VIRTUAL_KEY(k);
+        self.key_with(VIRTUAL_KEY(k), win::held(VK_CONTROL), win::held(VK_SHIFT));
+    }
+    pub fn key_with(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) {
         self.key_used = false;
         if matches!(self.grab, Grab::Start { .. }) {
             self.key_used = true;
@@ -1457,7 +1462,6 @@ impl App {
         if self.composing() {
             return;
         }
-        let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
         if self.shown.panel.is_none() && self.shown.menu.is_none() {
             return;
         }
@@ -1874,6 +1878,7 @@ impl App {
             }
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
+            Key::ListKey(k) => self.list_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {
                 let to = self.st.switch.get(self.st.selected).copied();
                 self.end_switch(to.is_none());
@@ -2052,6 +2057,7 @@ impl App {
     /// Put a panel that opened by itself under the user's control.
     fn keep_open(&mut self, h: isize) {
         self.soft = false;
+        self.stay_aloof(false);
         self.cancel(Tick::Unhover);
         if !self.run.hands_off {
             let front = wins::foreground();

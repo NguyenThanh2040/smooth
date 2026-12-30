@@ -539,6 +539,10 @@ impl Overlay {
     fn filled_in(&self, st: &State) -> bool {
         self.whole(st) || self.grounds(st)
     }
+    /// Is there room for windows beside the bar, and nothing to be seen of one that lies below it?
+    pub fn hides_windows(&self, st: &State) -> bool {
+        self.strip.is_some() && self.filled_in(st)
+    }
     /// Is this point, in units of the interface, on the bar while that is one piece? There may be no island there.
     pub fn on_band(&self, st: &State, x: f32, y: f32) -> bool {
         self.filled_in(st) && self.band_place(st, 0.0).contains(x * self.scale, y * self.scale)

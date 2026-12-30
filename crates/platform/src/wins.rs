@@ -2,8 +2,8 @@
 use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, reg_u32, text};
 use crate::Post;
-use smooth_core::config::Profile;
-use smooth_core::layout::{follow_room, land, Sides};
+use smooth_core::config::{Edge, Profile};
+use smooth_core::layout::{clear_of, follow_room, land, Sides};
 use smooth_core::tasks::Aside;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -351,6 +351,34 @@ pub fn follow(rooms: &[(isize, Sides, Sides)]) {
     }
 }
 
+/// Move a window off the bar at that `edge` of its screen, if it lies partly below it. What is maximised or full screen has its
+/// place, and what the user is holding gets it from them.
+pub fn clear_bar(h: isize, edge: Edge) {
+    let sides = |r: RECT| [r.left, r.top, r.right, r.bottom];
+    unsafe {
+        let w = hwnd(h);
+        if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || IsZoomed(w).as_bool() || cloaked(w) || fullscreen(h).is_some() {
+            return;
+        }
+        let mut i = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        if GetGUIThreadInfo(GetWindowThreadProcessId(w, None), &mut i).is_ok() && (i.flags & GUI_INMOVESIZE).0 != 0 {
+            return;
+        }
+        let mut r = RECT::default();
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetWindowRect(w, &mut r).is_err() || !GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() {
+            return;
+        }
+        let resizable = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32).contains(WS_THICKFRAME);
+        let (all, now) = (sides(r), sides(seen(w).unwrap_or(r)));
+        if let Some(new) = clear_of(now, sides(m.rcWork), edge, resizable) {
+            // The invisible edges come along.
+            let [x, y, right, bottom]: Sides = std::array::from_fn(|i| all[i] + new[i] - now[i]);
+            let _ = SetWindowPos(w, None, x, y, right - x, bottom - y, SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
+    }
+}
+
 /// Let whoever wants to come to the front, as far as this is ours to give.
 pub fn let_forward() {
     unsafe {
@@ -537,6 +565,23 @@ pub fn is_shell(pid: u32) -> bool {
     unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut p)) };
     pid == 0 || pid == p
 }
+/// Can Ctrl+V do something in this window? Explorer draws the desktop and the taskbar, but its folders and the Run box are
+/// windows like any other. On the desktop there may be a name that is being written.
+pub fn takes_paste(h: isize) -> bool {
+    let w = hwnd(h);
+    let written = || unsafe {
+        let mut i = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+        GetGUIThreadInfo(GetWindowThreadProcessId(w, None), &mut i).is_ok() && class(i.hwndFocus) == "Edit"
+    };
+    h != 0 && exists(h) && (!is_shell(pid(w)) || explorer_takes_paste(&class(w), written))
+}
+fn explorer_takes_paste(class: &str, written: impl FnOnce() -> bool) -> bool {
+    match class {
+        "CabinetWClass" | "ExploreWClass" | "#32770" => true,
+        "Progman" | "WorkerW" => written(),
+        _ => false,
+    }
+}
 /// End a program, but never the desktop.
 pub fn end_task(pid: u32) -> bool {
     !is_shell(pid) && end(pid)
@@ -548,6 +593,10 @@ pub fn end(pid: u32) -> bool {
         let _ = CloseHandle(p);
         r
     }
+}
+/// Does it run as administrator, and we do not? Then Windows passes no keys on from us to it, nor tells us of those it gets.
+pub fn beyond(h: isize) -> bool {
+    elevated(pid(hwnd(h))) && !elevated(std::process::id())
 }
 pub fn elevated(pid: u32) -> bool {
     use windows::Win32::Security::*;
@@ -1048,6 +1097,45 @@ mod tests {
         assert_eq!([to(3, true), to(1, true), to(2, true)], [Some(1), Some(2), Some(3)]);
         assert_eq!([to(3, false), to(1, false), to(9, false)], [Some(2), Some(3), None]);
         assert_eq!(beside(&all[..1], 1, true), None, "nowhere to go");
+    }
+    #[test]
+    fn what_is_pasted_goes_to_folders_and_the_run_box() {
+        for (class, name_written, takes) in [
+            ("CabinetWClass", false, true),
+            ("#32770", false, true),
+            ("Progman", false, false),
+            ("Progman", true, true),
+            ("WorkerW", true, true),
+            ("Shell_TrayWnd", true, false),
+        ] {
+            assert_eq!(explorer_takes_paste(class, || name_written), takes, "{class} {name_written}");
+        }
+        assert!(!takes_paste(0) && !takes_paste(1));
+    }
+    #[test]
+    fn a_window_is_moved_off_the_bar() {
+        unsafe {
+            let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            assert!(GetMonitorInfoW(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), &mut m).as_bool());
+            let room = m.rcWork;
+            // Before and after, with the invisible edges: those may reach a little beyond the room.
+            let moved = |style: WINDOW_STYLE, top: i32, high: i32| {
+                let w = CreateWindowExW(WS_EX_NOACTIVATE, w!("STATIC"), w!("bar"), style | WS_VISIBLE, room.left + 40, top, 300, high, None, None, None, None).unwrap();
+                let (mut was, mut is) = (RECT::default(), RECT::default());
+                GetWindowRect(w, &mut was).unwrap();
+                clear_bar(id(w), Edge::Bottom);
+                GetWindowRect(w, &mut is).unwrap();
+                DestroyWindow(w).unwrap();
+                (was, is)
+            };
+            let (was, is) = moved(WS_OVERLAPPEDWINDOW, room.bottom - 100, 200);
+            assert!(is.bottom < was.bottom && (room.bottom..room.bottom + 20).contains(&is.bottom), "{was:?} {is:?} {room:?}");
+            assert_eq!((is.left, is.right, is.bottom - is.top), (was.left, was.right, was.bottom - was.top), "only up");
+            let (was, is) = moved(WS_OVERLAPPEDWINDOW, room.top + 40, room.bottom - room.top + 100);
+            assert!((room.top - 20..=room.top + 20).contains(&is.top) && is.bottom < was.bottom && is.bottom < room.bottom + 20, "{was:?} {is:?} {room:?}");
+            let (was, is) = moved(WS_OVERLAPPEDWINDOW, room.top + 40, 200);
+            assert_eq!(is, was, "nothing of it is below the bar");
+        }
     }
     #[test]
     fn a_window_shows_the_icon_it_was_given() {

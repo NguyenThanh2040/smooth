@@ -4,7 +4,7 @@
 use crate::jobs::{Link, Msg};
 use crate::{guard, win};
 use smooth_core::i18n::tr;
-use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
+use smooth_core::release::{self, Memory, Release, ANSWER, LARGEST, REPO};
 use smooth_core::store;
 use smooth_platform::util::{sha256, thread};
 use smooth_platform::web;
@@ -48,13 +48,17 @@ pub fn clean_beside(exe: &Path) {
 
 pub fn look(link: &Link) {
     let link = link.clone();
-    thread("update", move || {
-        link.send(Msg::Release(match web::get(&format!("https://api.github.com/repos/{REPO}/releases/latest")) {
-            Ok(t) => release::read(&t).map_or(Answer::Nothing, Answer::Newest),
-            Err(e) if web::missing(&e) => Answer::Nothing,
-            Err(_) => Answer::Silence,
-        }));
-    });
+    thread("update", move || link.send(Msg::Release(ask())));
+}
+/// GitHub answers 60 questions an hour, and everybody behind the same address shares them. The files of a release are not
+/// counted, so each brings one along that says the same.
+fn ask() -> Answer {
+    let read = |t: String| release::read(&t).map_or(Answer::Nothing, Answer::Newest);
+    match web::get(&format!("https://api.github.com/repos/{REPO}/releases/latest")) {
+        Ok(t) => read(t),
+        Err(e) if web::missing(&e) => Answer::Nothing,
+        Err(_) => web::get(&format!("https://github.com/{REPO}/releases/latest/download/{ANSWER}")).map_or(Answer::Silence, read),
+    }
 }
 
 /// Fetch it and put it in place. When that has worked, this program only has to end.

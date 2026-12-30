@@ -3,6 +3,16 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.3
+
+### Riêng bản này
+
+- Khi bật nền trơn hoặc dải kính, cửa sổ vừa mở mà nằm lấn xuống dưới thanh ứng dụng được đẩy lên cho thấy trọn vẹn. Cửa sổ cao hơn cả vùng
+  trống thì được thu lại cho vừa, nếu nó cho phép đổi cỡ.
+- Chọn một mục trong bản nhớ tạm (Win+V) giờ dán được vào hộp Run (Win+R) và File Explorer, thay vì chỉ sao chép.
+- Mở bản nhớ tạm không còn làm mất con trỏ ở nơi bạn đang gõ, chẳng hạn khi đang đổi tên một tệp. Gõ chữ để tìm trong danh sách vẫn như trước.
+- Tìm bản mới vẫn được khi GitHub từ chối trả lời vì có quá nhiều lượt hỏi từ cùng một mạng.
+
 ## 0.7.2
 
 ### Riêng bản này

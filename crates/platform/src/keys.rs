@@ -34,6 +34,8 @@ pub enum Key {
     SwitchDone,
     /// A key pressed while the switcher is open.
     SwitchKey(u16),
+    /// A key pressed while a list is open that leaves the keyboard to the window in front.
+    ListKey(u16),
     VolumeUp,
     VolumeDown,
     Mute,
@@ -63,6 +65,8 @@ pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
 pub static LOCKS: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
+/// Set by the shell while a list is open that leaves the keyboard to the window in front.
+pub static LISTING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
 static SNIP: AtomicU64 = AtomicU64::new(0);
@@ -106,6 +110,8 @@ struct Machine {
     down: [bool; 256],
     /// Keys whose press never got to Windows.
     eaten: [bool; 256],
+    /// The key that went to a list last, while it is held; 0 for none.
+    listed: u16,
 }
 impl Default for Machine {
     fn default() -> Self {
@@ -127,6 +133,7 @@ impl Default for Machine {
             hidden: false,
             down: [false; 256],
             eaten: [false; 256],
+            listed: 0,
         }
     }
 }
@@ -147,6 +154,7 @@ struct On {
     search: bool,
     notes: bool,
     switching: bool,
+    listing: bool,
     /// This is the key above Tab, and Alt with it is ours. What it types depends on the keyboard.
     above_tab: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
@@ -226,6 +234,9 @@ impl Machine {
         let mut out = self.decide(vk, down, was, injected, on, now);
         if !down {
             out.swallow = std::mem::take(&mut self.eaten[i]);
+            if self.listed == vk {
+                self.listed = 0;
+            }
         } else if !out.swallow {
             self.eaten[i] = false;
         } else if !was {
@@ -336,6 +347,17 @@ impl Machine {
             // Holding the key does not close one after the other.
             return Verdict { swallow: true, mask: false, key: (down && !(was && k == VK_DELETE)).then_some(Key::SwitchKey(k.0)) };
         }
+        // An Enter that chose something is still held when the list is gone, and must not repeat in the window behind it.
+        let theirs = down && was && self.listed == vk;
+        if for_a_list(v) && (theirs || on.listing && !self.win && !self.alt) {
+            // What was held before the list came, like the V of Win+V, is not meant for it.
+            let fresh = down && !was;
+            if fresh {
+                self.listed = vk;
+            }
+            let again = theirs && matches!(v, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_PRIOR | VK_NEXT);
+            return Verdict { swallow: true, mask: false, key: (on.listing && (fresh || again)).then_some(Key::ListKey(vk)) };
+        }
         if self.win {
             let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
             if !self.alt && ctrl && !self.shift && vk == 0x56 && on.win {
@@ -393,6 +415,13 @@ fn may_change_language(vk: u16, down: bool, h: Held, modes: bool) -> bool {
         VIRTUAL_KEY(0x15..=0x1A | 0x1C..=0x1F | 0xF0..=0xF6) => down && modes,
         _ => false,
     }
+}
+
+/// What moves through a list, chooses from it or is written. The rest, like F5, stays with the window in front.
+fn for_a_list(v: VIRTUAL_KEY) -> bool {
+    // Backspace, Tab, Enter, Esc; from Space to the arrows; Insert and Delete; digits and letters; the menu key; the number pad;
+    // and the keys whose letter depends on the language.
+    matches!(v.0, 0x08 | 0x09 | 0x0D | 0x1B | 0x20..=0x28 | 0x2D | 0x2E | 0x30..=0x39 | 0x41..=0x5A | 0x5D | 0x60..=0x6F | 0xBA..=0xC0 | 0xDB..=0xDF | 0xE2)
 }
 
 /// The shortcuts of Windows that the shell can carry out by itself.
@@ -462,6 +491,20 @@ fn held(keys: &[VIRTUAL_KEY]) -> bool {
 pub(crate) fn ctrl_esc() -> bool {
     unsafe { SendInput(&[press(VK_CONTROL, false), press(VK_ESCAPE, false), press(VK_ESCAPE, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32) == 4 }
 }
+/// Press a key again that a list was told about, now that our window has the keyboard. What is held with it is held still.
+pub fn again(k: VIRTUAL_KEY) {
+    unsafe {
+        SendInput(&[press(k, false), press(k, true)], size_of::<INPUT>() as i32);
+    }
+}
+/// Is Ctrl or Shift held? Windows tells everybody, also those without the keyboard.
+pub fn modified() -> bool {
+    held(&[VK_CONTROL, VK_SHIFT])
+}
+/// Whether we hear of keys that go to other programs.
+pub fn heard() -> bool {
+    THREAD.load(Relaxed) != 0
+}
 /// Press Ctrl+V for the user.
 pub fn paste() {
     unsafe {
@@ -518,6 +561,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     search: SEARCH.load(Relaxed),
                     notes: NOTES.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
+                    listing: LISTING.load(Relaxed),
                     // By its place on the keyboard.
                     above_tab: k.scanCode == 0x29 && !k.flags.contains(LLKHF_EXTENDED) && SAME_APP.load(Relaxed),
                     deaf: false,
@@ -625,8 +669,21 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On =
-        On { win_only: false, win: true, their_start: false, alt_tab: true, volume: true, clips: true, search: true, notes: true, switching: false, above_tab: false, deaf: false, locked: false };
+    const ALL: On = On {
+        win_only: false,
+        win: true,
+        their_start: false,
+        alt_tab: true,
+        volume: true,
+        clips: true,
+        search: true,
+        notes: true,
+        switching: false,
+        listing: false,
+        above_tab: false,
+        deaf: false,
+        locked: false,
+    };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -765,6 +822,27 @@ mod tests {
             assert_eq!(next[2].key, Some(Key::Switch(true)));
             assert_eq!(next[5].key, Some(Key::SwitchDone));
         }
+    }
+    #[test]
+    fn a_list_beside_a_window_gets_its_keys() {
+        const V: u16 = VK_V.0;
+        const A: u16 = VK_A.0;
+        const ENTER: u16 = VK_RETURN.0;
+        const DOWN: u16 = VK_DOWN.0;
+        let list = On { listing: true, ..ALL };
+        let mut m = Machine::default();
+        assert_eq!(run(&mut m, &ALL, &[(LWIN, true), (V, true), (LWIN, false)])[1].key, Some(Key::Clips));
+        let v = run(&mut m, &list, &[(V, true), (V, false), (DOWN, true), (DOWN, true), (DOWN, false), (A, true), (A, true), (A, false), (ENTER, true)]);
+        let told = [None, None, Some(DOWN), Some(DOWN), None, Some(A), None, None, Some(ENTER)];
+        assert_eq!(v.iter().map(|v| v.key).collect::<Vec<_>>(), told.map(|k| k.map(Key::ListKey)), "V is still held from Win+V");
+        assert!(v.iter().all(|v| v.swallow));
+        // The list is gone, but the finger is still on Enter.
+        let v = run(&mut m, &ALL, &[(ENTER, true), (ENTER, false), (ENTER, true), (ENTER, true), (ENTER, false)]);
+        assert!(v[..2].iter().all(|v| v.swallow && v.key.is_none()) && v[2..].iter().all(|v| *v == Verdict::default()));
+        // What is no key for a list, or held with Alt or Win, goes where it always does.
+        let v = run(&mut m, &list, &[(VK_F5.0, true), (VK_F5.0, false), (VK_LCONTROL.0, true), (VK_LCONTROL.0, false), (ALT, true), (A, true), (A, false), (ALT, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+        assert_eq!(run(&mut m, &list, &[(LWIN, true), (V, true)])[1].key, Some(Key::Clips), "which closes it again");
     }
     #[test]
     fn numbered_apps() {

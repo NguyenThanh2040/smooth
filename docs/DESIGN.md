@@ -242,6 +242,12 @@ Pasting is a short wait rather than an action. The thing goes on the clipboard, 
 pressed once that window has had it for a moment and *every key is up*. An Enter still held down would repeat in the other window, and in a chat that
 sends the message. If the window does not come, or runs as administrator, it stays with copying, and the pill says so.
 
+The list does not take the keyboard from the window in front. Explorer closes the field for the new name of a file as soon as its window loses it, and
+nothing brings that back. So the hook passes on the keys a list needs (`keys::LISTING`), and what repeats of an Enter that chose something never gets to
+the window behind. Only a letter for the search, a click into it or a menu bring our window forward. Without the keyboard nobody tells it about a click
+elsewhere either, so it looks for one twenty times a second while it is open. With a screen reader, over something full
+screen and over a program that runs as administrator it takes the keyboard as before.
+
 A browser drags a picture as names and contents of files that do not exist yet, next to its address as text; mail programs do the same with
 attachments. Whatever has the name of a picture is read when it is let go (`shell/drop.rs`), up to 64 MB, because the other program takes it back right after.
 It then is a picture like one that was copied. If it cannot be read, its address is kept.
@@ -287,6 +293,10 @@ Windows takes what is maximised along to the new room, but not every time: we ha
 edge or under the bar. So once the room has changed, on the way out, too, and by the guard after a crash, whatever has not followed is moved by
 as much as each side of the room has (`layout::follow_room`). Only a window that filled the old room exactly is touched, and none that is full
 screen.
+
+A program may open a window that is higher than the room, or remember a place below the bar. Behind a plain or glass strip the end of it could not
+be seen, so a window that has just opened is moved off the bar, and made smaller if it has to be and can (`layout::clear_of`). This looks four times
+within a second and a half, because many windows get their place only after they are shown, and never again.
 
 A bar can lie on one strip of glass from side to side, always or while a window fills the screen. The strip is exactly as high as what is
 reserved, so no line of the desktop shows between it and a maximised window. The islands on it give up glass, shadow and rim of their own
@@ -588,6 +598,9 @@ A release counts if it is neither a draft nor a preview, its number is higher, a
 SHA-256 sum. A program built for ARM64 looks for `smooth-arm64.exe` instead, so neither takes the file of the other. The sum is the one GitHub works
 out for every uploaded file, and nothing is run before it matches. It guards against a broken download, not against somebody who can publish releases
 here; that would take a signature.
+
+GitHub answers 60 questions an hour from one address, and in an office or at home everybody shares them. When it refuses, Smooth reads `latest.json`
+instead, which `.github/latest.py` writes for each release in the words of GitHub's own answer. The files of a release are not counted.
 
 A running program cannot be overwritten, but it can be renamed. So:
 

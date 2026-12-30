@@ -7,6 +7,8 @@ use std::fmt;
 pub const REPO: &str = "NguyenThanh2040/smooth-0.6.0";
 /// The file of a release that is the program, for this processor. Older copies know the first name only.
 const FILE: &str = if cfg!(target_arch = "aarch64") { "smooth-arm64.exe" } else { "smooth.exe" };
+/// The file of a release that says what GitHub would answer about it, written by `.github/latest.py`.
+pub const ANSWER: &str = "latest.json";
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 64 << 20;
 
@@ -182,6 +184,19 @@ mod tests {
         assert_eq!((r.version, r.size), (Version(0, 3, 0), 3_000_000));
         assert!(r.sum.starts_with("ba7816bf"));
         assert_eq!(r.notes, [Note::Head("New".into()), Note::Item("Updates from the program itself, with notes".into()), Note::Item("Second".into()), Note::Text("Thanks!".into())]);
+    }
+    /// What `.github/latest.py` writes is less than what GitHub says, but enough.
+    #[test]
+    fn the_answer_that_comes_with_a_release() {
+        let page = format!("https://github.com/{REPO}/releases");
+        let file = |name: &str| serde_json::json!({"name": name, "size": 4151296, "digest": format!("sha256:{}", "8f".repeat(32)), "browser_download_url": format!("{page}/download/v0.7.3/{name}")});
+        let v = serde_json::json!({
+            "tag_name": "v0.7.3", "draft": false, "prerelease": false, "html_url": format!("{page}/tag/v0.7.3"), "body": "\n- Nền trơn\n",
+            "assets": [file("smooth-arm64.exe"), file("smooth.exe")],
+        });
+        let r = read(&v.to_string()).unwrap();
+        assert_eq!((r.version, r.size, r.notes), (Version(0, 7, 3), 4_151_296, vec![Note::Item("Nền trơn".into())]));
+        assert!(r.url.ends_with(FILE));
     }
     #[test]
     fn each_processor_gets_its_own_file() {

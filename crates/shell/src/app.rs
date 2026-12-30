@@ -67,6 +67,10 @@ pub enum Tick {
     /// The pause was more than the gap between two songs.
     Song,
     Windows,
+    /// Does a window that has just opened lie below the bar?
+    Fresh,
+    /// Is the window beside the list still in front, and nothing else clicked?
+    Aloof,
     /// Is anything covering a screen?
     Look,
     Cover,
@@ -330,6 +334,8 @@ pub struct App {
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
+    /// The list of what was copied is open, but the keyboard stays with the window in front; see `clips`.
+    pub aloof: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
     active: bool,
@@ -406,6 +412,10 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// The windows that were ever listed and are still there. `None` before the first look.
+    met: Option<Vec<isize>>,
+    /// Those that have just opened, and how often each is still looked at.
+    fresh: Vec<(isize, u8)>,
     quit: bool,
 }
 
@@ -520,6 +530,7 @@ impl App {
             focus: None,
             focus_name: String::new(),
             soft: false,
+            aloof: false,
             before: 0,
             passing: None,
             active: false,
@@ -565,6 +576,8 @@ impl App {
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            met: None,
+            fresh: vec![],
             quit: false,
         };
         a.tidy();
@@ -986,6 +999,8 @@ impl App {
                 self.windows();
                 self.look_around();
             }
+            Tick::Fresh => self.clear_bar(),
+            Tick::Aloof => self.look_beside(),
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
                     let ours = self.screens.iter().any(|s| s.input == p.holder);
@@ -2360,6 +2375,21 @@ impl App {
         });
     }
 
+    /// What has just opened is not to lie below a bar that hides it. Many a program gives its window a place only after it is
+    /// there, so this looks more than once. Where the user puts it later is up to them.
+    fn clear_bar(&mut self) {
+        for (h, looks) in &mut self.fresh {
+            *looks -= 1;
+            let on = wins::monitor_of(*h);
+            if let Some(s) = self.screens.iter().find(|s| s.m.id == on && s.hides_windows(&self.st)) {
+                wins::clear_bar(*h, s.edge);
+            }
+        }
+        self.fresh.retain(|(h, looks)| *looks > 0 && wins::exists(*h));
+        if !self.fresh.is_empty() {
+            self.after(Tick::Fresh, 400);
+        }
+    }
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
         let (on_bar, in_switcher) = wins::all_desktops();
@@ -2438,6 +2468,21 @@ impl App {
         st.opened.extend(new);
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.recent.retain(|h| wins::exists(*h));
+        let there: Vec<isize> = self.st.wins.iter().map(|w| w.hwnd).collect();
+        match &mut self.met {
+            // What was open before us stays where it is.
+            None => self.met = Some(there),
+            Some(met) => {
+                // One that comes back from another desktop is not new.
+                met.retain(|h| wins::exists(*h));
+                let new: Vec<isize> = there.into_iter().filter(|h| !met.contains(h)).collect();
+                if !new.is_empty() {
+                    met.extend(&new);
+                    self.fresh.extend(new.into_iter().map(|h| (h, 4)));
+                    self.after(Tick::Fresh, 60);
+                }
+            }
+        }
         for h in self.switch_all.clone() {
             if !self.st.wins.iter().any(|w| w.hwnd == h) {
                 self.unlist(h);
@@ -2706,6 +2751,7 @@ impl App {
         });
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
+        self.stay_aloof(false);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         self.cover();
         // Before the keyboard: a hidden window cannot have it.
@@ -2734,8 +2780,11 @@ impl App {
                 if front != h {
                     if !self.screens.iter().any(|s| s.input == front) {
                         self.before = front;
+                        self.stay_aloof(what == What::Clips && self.can_stay_aloof(front));
                     }
-                    win::focus(h);
+                    if !self.aloof {
+                        win::focus(h);
+                    }
                 } else if self.before == 0 {
                     // The click that opened it brought us forward already.
                     self.before = self.st.active;
@@ -2749,6 +2798,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.stay_aloof(false);
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -2875,6 +2925,7 @@ impl App {
         self.watch(None);
         self.show_focus(None);
         self.soft = false;
+        self.stay_aloof(false);
         self.switch_cursor = None;
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
@@ -2955,6 +3006,8 @@ impl App {
             What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
             _ => {}
         }
+        // A menu has the keyboard, and leaves it to the panel below.
+        self.stay_aloof(false);
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
