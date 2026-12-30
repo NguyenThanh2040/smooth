@@ -1100,16 +1100,10 @@ mod tests {
     }
     #[test]
     fn what_is_pasted_goes_to_folders_and_the_run_box() {
-        for (class, name_written, takes) in [
-            ("CabinetWClass", false, true),
-            ("#32770", false, true),
-            ("Progman", false, false),
-            ("Progman", true, true),
-            ("WorkerW", true, true),
-            ("Shell_TrayWnd", true, false),
-        ] {
-            assert_eq!(explorer_takes_paste(class, || name_written), takes, "{class} {name_written}");
-        }
+        let takes = |class: &str, name_written: bool| explorer_takes_paste(class, || name_written);
+        assert!(takes("CabinetWClass", false) && takes("ExploreWClass", false) && takes("#32770", false));
+        assert!(takes("Progman", true) && takes("WorkerW", true), "a name on the desktop");
+        assert!(!takes("Progman", false) && !takes("WorkerW", false) && !takes("Shell_TrayWnd", true));
         assert!(!takes_paste(0) && !takes_paste(1));
     }
     #[test]
