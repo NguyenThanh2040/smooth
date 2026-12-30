@@ -5,6 +5,12 @@ those who use Smooth: what they will notice, in plain words.
 
 ## 0.7.1
 
+### Riêng bản này
+
+- Nền trơn phía sau thanh ứng dụng, bật trong Cài đặt → Thanh ứng dụng.
+- Ô tìm kiếm ra kết quả ngay khi đang gõ tiếng Việt, không cần gõ xong cả từ.
+- Bản cập nhật lấy từ GitHub của bản này, nên không làm mất những thay đổi trên.
+
 ### Fixed
 
 - Notifications show in the pill at once again. In 0.7.0 they could come many seconds late, or only with the next one.
