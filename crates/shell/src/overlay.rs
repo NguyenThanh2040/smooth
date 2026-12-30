@@ -466,11 +466,13 @@ impl Overlay {
         if !on {
             self.forget_strip();
             let _ = self.lay_ground(st);
+            self.mask(st);
             return;
         }
         let deep = (layout::strip(st) * self.scale).round() as i32;
         self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, self.edge, deep);
         let _ = self.lay_ground(st);
+        self.mask(st);
     }
     /// Reserve the strip again if Explorer dropped it from this screen's work area. As a new one, since the old one may still
     /// be on Explorer's list without counting.
@@ -496,11 +498,14 @@ impl Overlay {
         self.strip_tries = 0;
     }
 
-    /// A plain colour instead of the wallpaper, only where space is kept for a bar that is there: anywhere else it would cover
-    /// somebody's window. A strip of glass comes above it.
+    /// Whether a plain colour is there instead of the wallpaper, only where space is kept for a bar that is there: anywhere
+    /// else it would cover somebody's window.
+    fn grounds(&self, st: &State) -> bool {
+        st.cfg.bar.backdrop && self.strip.is_some() && self.side == Side::Here && !self.kept_off
+    }
+    /// Show that colour or take it away. A strip of glass comes above it.
     fn lay_ground(&mut self, st: &State) -> Result<()> {
-        let on = st.cfg.bar.backdrop && self.strip.is_some() && self.side == Side::Here && !self.kept_off;
-        let wanted = on.then(|| (self.band_place(st, 0.0), st.pal.solid));
+        let wanted = self.grounds(st).then(|| (self.band_place(st, 0.0), st.pal.solid));
         // Every picture comes by here, and hardly any of them changes this.
         if wanted == self.grounded {
             return Ok(());
@@ -510,7 +515,7 @@ impl Overlay {
             self.ground.SetSize(Vector2 { X: r.w, Y: r.h })?;
             self.ground_color.SetColor(ui_color(color))?;
         }
-        self.ground.SetIsVisible(on)?;
+        self.ground.SetIsVisible(wanted.is_some())?;
         self.grounded = wanted;
         Ok(())
     }
@@ -530,9 +535,13 @@ impl Overlay {
         let (all, deep) = (self.whole_screen(), (layout::strip(st) * self.scale).round());
         self.edge.place(all, Seat { at: -over, len: self.edge.turn(all).0 + 2.0 * over, off: -over, deep: deep + over })
     }
+    /// Something of ours lies between the islands, too, so the desktop below it hears nothing of the mouse there.
+    fn filled_in(&self, st: &State) -> bool {
+        self.whole(st) || self.grounds(st)
+    }
     /// Is this point, in units of the interface, on the bar while that is one piece? There may be no island there.
     pub fn on_band(&self, st: &State, x: f32, y: f32) -> bool {
-        self.whole(st) && self.band_place(st, 0.0).contains(x * self.scale, y * self.scale)
+        self.filled_in(st) && self.band_place(st, 0.0).contains(x * self.scale, y * self.scale)
     }
     /// Live glass is blurred together with what lies around it, but only as far as there is glass in the same window. The
     /// islands would get brighter or darker whenever something opens above them, so a point of it lies there at all times.
@@ -1053,7 +1062,7 @@ impl Overlay {
                 _ => (r.left, r.top, r.right - self.spared, r.bottom, 0),
             });
         }
-        if self.whole(st) {
+        if self.filled_in(st) {
             let r = self.band_place(st, 0.0);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }

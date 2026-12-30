@@ -686,7 +686,7 @@ fn bar(l: &mut List) {
         let ends = if cfg.bar.edge.upright() { tr("Maximised windows end beside it") } else { tr("Maximised windows end above it") };
         l.toggle(tr("Keep space for the bar"), ends, cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true);
         // Under a strip of glass that is always there nobody would see it.
-        if cfg.bar.reserve_space && cfg.bar.backing != Backing::Always {
+        if cfg.bar.takes_backdrop() {
             l.toggle(tr("Solid background behind the bar"), tr("Hides the wallpaper in the space kept for the bar"), cfg.bar.backdrop, |c| c.bar.backdrop ^= true);
         }
     }

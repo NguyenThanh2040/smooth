@@ -175,10 +175,14 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             if !super::bar::opens_quick(st) {
                 v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
             }
+            v.extend([i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))), i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands)))]);
+            if st.cfg.bar.takes_backdrop() {
+                let act = Act::Set(std::rc::Rc::new(|c: &mut Config| c.bar.backdrop ^= true));
+                v.push(i(if st.cfg.bar.backdrop { g::CHECK } else { NONE }, tr("Solid background behind the bar"), act));
+            }
             v.extend([
-                i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
-                i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 None,
+                i(g::HIDE, tr("Show desktop"), Act::ShowDesktop),
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
@@ -492,6 +496,7 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use smooth_core::config::{Backing, Hide};
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();
@@ -505,5 +510,27 @@ mod tests {
         assert_eq!(list(""), (vec!["Like Windows".into()], vec!["Arial".into(), "Consolas".into(), "Georgia".into()]));
         assert_eq!(list("georgia"), (vec!["georgia".into()], vec!["georgia".into(), "Arial".into(), "Consolas".into()]));
         assert_eq!(list("Gone").1.len(), 4, "one that is not there any more can be seen and left");
+    }
+    #[test]
+    fn the_menu_of_the_bar_offers_the_plain_strip_only_where_it_shows() {
+        let mut st = crate::ui::tests::state();
+        (st.cfg.bar.hide, st.cfg.bar.reserve_space, st.cfg.bar.backing) = (Hide::Never, true, Backing::Off);
+        let strip = |st: &State| {
+            let all = items(st, crate::ui::tests::screen(1080.0), &Menu::Bar);
+            assert!(all.iter().flatten().any(|i| matches!(i.act, Act::ShowDesktop)));
+            all.into_iter().flatten().find(|i| i.label == tr("Solid background behind the bar"))
+        };
+        for on in [false, true] {
+            st.cfg.bar.backdrop = on;
+            let line = strip(&st).unwrap();
+            assert_eq!(line.glyph == g::CHECK, on);
+            let Act::Set(change) = line.act else { panic!("it changes a setting") };
+            change(&mut st.cfg);
+            assert_eq!(st.cfg.bar.backdrop, !on);
+        }
+        st.cfg.bar.reserve_space = false;
+        assert!(strip(&st).is_none());
+        (st.cfg.bar.reserve_space, st.cfg.bar.backing) = (true, Backing::Always);
+        assert!(strip(&st).is_none());
     }
 }

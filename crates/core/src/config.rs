@@ -836,6 +836,10 @@ impl Bar {
     pub fn floats(&self) -> bool {
         self.floating_panels || self.edge.upright()
     }
+    /// Whether a plain colour behind the bar could be seen: space is kept for it, and no strip of glass always covers that.
+    pub fn takes_backdrop(&self) -> bool {
+        self.hide == Hide::Never && self.reserve_space && self.backing != Backing::Always
+    }
     /// How far an icon really grows: big ones have less room before they lie on their neighbours.
     pub fn grows(&self) -> f32 {
         self.growth.min(47.0 / self.icon_size)

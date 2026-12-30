@@ -3,6 +3,16 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.2
+
+### Riêng bản này
+
+- Bấm chuột phải lên nền trơn mở menu của thanh ứng dụng, không còn hiện menu của màn hình chính.
+- Menu chuột phải của thanh có thêm "Hiện màn hình nền" và mục bật, tắt nền trơn.
+- Bấm chuột trái lên nền trơn đóng bảng đang mở, và không còn chạm vào những gì nằm bên dưới nền.
+- Lăn chuột ở khoảng trống giữa các cụm trên nền trơn hoặc dải kính cũng chỉnh âm lượng, hoặc đổi màn hình ảo nếu bạn đã chọn như vậy trong Cài
+  đặt → Thanh ứng dụng.
+
 ## 0.7.1
 
 ### Riêng bản này

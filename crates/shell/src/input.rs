@@ -1107,7 +1107,12 @@ impl App {
     fn wheel(&mut self, h: isize, turn: win::Wheel, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else {
+            if self.shown.menu.is_none() && !self.panel().is_some_and(in_the_middle) && self.screens[n].on_band(&self.st, x, y) {
+                self.wheel_between(turn);
+            }
+            return;
+        };
         if !self.modal_allows(slot) {
             return;
         }
@@ -1181,6 +1186,19 @@ impl App {
         } else {
             self.point(n, Some((x, y)));
             self.point_clip();
+        }
+    }
+    /// The wheel between the islands of a bar in one piece does what is chosen for the bar.
+    fn wheel_between(&mut self, turn: win::Wheel) {
+        if self.st.cfg.bar.scrolling == Scrolling::Desktops {
+            let steps = self.steps.turn(turn.delta, turn.fine, Instant::now());
+            return self.next_desk(-steps as isize);
+        }
+        self.turned += turn.delta;
+        let steps = self.turned / 60;
+        if steps != 0 {
+            self.turned -= steps * 60;
+            self.volume(steps);
         }
     }
     /// The wheel over an app of the bar.
