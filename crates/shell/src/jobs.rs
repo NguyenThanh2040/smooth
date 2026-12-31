@@ -9,6 +9,7 @@ use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::lyrics::{self, Song};
 use smooth_core::removal::Remove;
+use smooth_core::secrets::{looks_like_password, looks_secret};
 use smooth_core::stash::{is_shot, read_text, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
@@ -40,6 +41,7 @@ pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
 pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
+pub static CARET: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
 pub enum Msg {
@@ -70,6 +72,8 @@ pub enum Msg {
     Windows(os::wins::Change),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
+    /// Where somebody is writing in the window in front, if it tells.
+    Caret(u64, Option<os::caret::Area>),
     /// Pictures dropped on the bar that were no files, and the text that came with them.
     Brought(Vec<Copied>, Option<String>),
     Downloaded(os::downloads::Download),
@@ -196,8 +200,16 @@ impl Loader {
 pub struct Copied {
     pub kind: StashKind,
     pub picture: Option<Picture>,
+    /// The file with the looks of a text, see `StashItem::looks`.
+    pub looks: Option<String>,
     /// A small version of a screenshot, to show at once.
     pub small: Option<Pixels>,
+}
+
+/// Ask a window where somebody is writing in it.
+pub fn caret(link: &Link, window: isize) {
+    let (link, turn) = (link.clone(), CARET.next());
+    thread("caret", move || link.send(Msg::Caret(turn, os::caret::find(window))));
 }
 
 /// Reads what was copied, when told that something was. Programs may take their time to hand it over,
@@ -219,9 +231,10 @@ pub fn clips(link: &Link) -> Sender<()> {
             // Asked first: the program may be gone once its picture has been read.
             let from = os::clipboard::owner_program().unwrap_or_default();
             let shot = || is_shot(&from, os::keys::since_snip());
-            let plain = |kind| Some(Copied { kind, picture: None, small: None });
+            let plain = |kind| Some(Copied { kind, picture: None, looks: None, small: None });
             let c = os::clipboard::read_changed(reader, &mut sequence).and_then(|c| match c {
                 os::clipboard::Clip::Text(t) => plain(StashKind::Text(t)),
+                os::clipboard::Clip::Rich(t, l) => Some(Copied { looks: keep_looks(&t, &l), picture: None, small: None, kind: StashKind::Text(t) }),
                 os::clipboard::Clip::Files(f) => plain(StashKind::Files(f)),
                 os::clipboard::Clip::Image(p) => keep_picture(&p, None, shot()),
                 os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), shot()),
@@ -245,6 +258,33 @@ pub fn bring(link: &Link, pictures: Vec<Vec<u8>>, text: Option<String>) {
         link.send(Msg::Brought(pictures.iter().filter_map(one).collect(), text));
     });
 }
+/// Eight more bytes for a number that tells what is the same.
+fn add(h: u64, c: &[u8; 8]) -> u64 {
+    (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95)
+}
+fn sum(of: &[u8], from: u64) -> u64 {
+    let (words, rest) = of.as_chunks::<8>();
+    let mut last = [0; 8];
+    last[..rest.len()].copy_from_slice(rest);
+    add(words.iter().fold(from, add), &last)
+}
+/// Save how a text looks that was copied, in a folder like that of a picture.
+fn keep_looks(t: &str, l: &os::clipboard::Looks) -> Option<String> {
+    // Such a text may not even get on the list, or is to be seen by nobody.
+    if looks_secret(t) || looks_like_password(t) {
+        return None;
+    }
+    let own = data_dir().join("stash").join(format!("{:016x}", sum(&l.body, sum(t.as_bytes(), t.len() as u64))));
+    let path = own.join(if l.page { "text.html" } else { "text.rtf" });
+    if os::vault::read(&path).is_err() {
+        smooth_core::store::write_atomic(&path, &os::vault::seal(l.body.clone())).ok()?;
+    }
+    Some(path.to_string_lossy().into_owned())
+}
+/// The looks again, from that file.
+pub fn looks(path: &str) -> Option<os::clipboard::Looks> {
+    Some(os::clipboard::Looks { page: path.ends_with(".html"), body: os::vault::read(path).ok()? })
+}
 /// The longer side of a picture that is looked at closely.
 pub const BIG: u32 = 720;
 /// Save a picture that was copied. It gets a name that says something wherever it is dragged to, in a
@@ -252,7 +292,7 @@ pub const BIG: u32 = 720;
 fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
     let dir = data_dir().join("stash");
     // The same picture gets the same name, so copying it twice keeps it once.
-    let sum = p.bgra.as_chunks::<8>().0.iter().fold(p.w as u64 * 31 + p.h as u64, |h, c| (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95));
+    let sum = p.bgra.as_chunks::<8>().0.iter().fold(p.w as u64 * 31 + p.h as u64, add);
     let own = dir.join(format!("{sum:016x}"));
     // Versions before 0.4 had no folders.
     let old = own.with_extension("png");
@@ -273,6 +313,7 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
     };
     let k = (BIG as f32 / p.w.max(p.h) as f32).min(1.0);
     Some(Copied {
+        looks: None,
         picture: Some(Picture { w: p.w, h: p.h, bytes: bytes as u64, shot }),
         small: shot.then(|| p.shrink((p.w as f32 * k) as u32, (p.h as f32 * k) as u32)),
         kind: StashKind::Image(path.to_string_lossy().into_owned()),
@@ -850,6 +891,14 @@ pub fn load_settings(link: &Link) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn looks_are_the_same_only_byte_for_byte() {
+        let of = |t: &str, body: &str| sum(body.as_bytes(), sum(t.as_bytes(), t.len() as u64));
+        assert_eq!(of("a table", "<b>a table</b>"), of("a table", "<b>a table</b>"));
+        let others = [("a table", "<b>a table</b> "), ("a table", "<i>a table</i>"), ("A table", "<b>a table</b>"), ("a table<b>", "a table</b>")];
+        assert!(others.iter().all(|(t, body)| of(t, body) != of("a table", "<b>a table</b>")));
+    }
 
     #[test]
     fn claude_app_file_finds_msix_and_picks_newest() {

@@ -2,6 +2,7 @@
 //! the connection to Claude Code. All of it belongs to the current user and can be undone.
 use crate::win::{call, Call};
 use smooth_core::i18n::{pair, tr};
+use smooth_core::release::Version;
 use smooth_core::store::write_atomic;
 use smooth_core::APP;
 use smooth_platform::{apps, taskbar, util};
@@ -125,15 +126,42 @@ pub fn install() -> Done {
     Ok(())
 }
 
-/// After an update: *Installed apps* in Windows should show the version that is there now.
+/// The version of the installed copy, as *Installed apps* in Windows shows it.
+fn known() -> Option<String> {
+    util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion")
+}
+/// After an update: it should show the version that is there now.
 pub fn refresh() {
     let to = home().join("smooth.exe");
-    if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
-        return;
+    if exe() == to && known().is_some() {
+        tell(&to);
     }
+}
+fn tell(to: &Path) {
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
     let _ = util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, "EstimatedSize", size);
+}
+/// A copy that was only downloaded has been updated, or is the update, and runs well. The installed one would be an old one the
+/// next time Windows starts it, so it becomes the same as this.
+pub fn renew() {
+    let (from, to) = (exe(), home().join("smooth.exe"));
+    if from == to || !to.is_file() || !behind(known().as_deref(), Version::own()) {
+        return;
+    }
+    // Beside it first: nothing may leave half a program there.
+    let fresh = to.with_extension("new.exe");
+    if std::fs::copy(&from, &fresh).and_then(|_| std::fs::rename(&fresh, &to)).is_err() {
+        let _ = std::fs::remove_file(fresh);
+        return;
+    }
+    tell(&to);
+    if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
+        let _ = util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", to.display()));
+    }
+}
+fn behind(known: Option<&str>, own: Version) -> bool {
+    known.and_then(Version::parse).is_some_and(|v| v < own)
 }
 
 /// Undo all of it. Settings and lists are deleted only when the user says so.
@@ -328,8 +356,17 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy, starts};
+    use super::{behind, copy, starts};
+    use smooth_core::release::Version;
     use std::path::Path;
+
+    #[test]
+    fn only_an_older_copy_is_replaced() {
+        let own = Version(0, 7, 4);
+        assert!(behind(Some("0.7.3"), own) && behind(Some("0.6.12"), own));
+        // Nobody knows what those are.
+        assert!([None, Some(""), Some("0.7.4"), Some("0.8.0"), Some("0.8.0-beta")].iter().all(|k| !behind(*k, own)));
+    }
 
     #[test]
     fn notices_that_the_copy_to_start_is_gone() {

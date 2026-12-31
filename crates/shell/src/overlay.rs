@@ -66,7 +66,11 @@ pub fn grows_from(st: &State, w: &What) -> Option<Island> {
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
-    panel_owner(w).is_some() && (st.cfg.bar.floats() || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+    panel_owner(w).is_some() && (st.cfg.bar.floats() || beside(st, w) || *w == What::Start && st.cfg.search.start_at != StartAt::Pill)
+}
+/// Whether it opens next to where somebody is writing, far from the bar.
+fn beside(st: &State, w: &What) -> bool {
+    *w == What::Clips && st.beside.is_some()
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -110,6 +114,7 @@ pub fn place_of(st: &State, sh: &Shared, ctx: Ctx, p: &Panel, apps: Option<Rect>
         What::Menu(_) => layout::at(st, ctx, p.from.x, p.from.y, s),
         // Magnified apps reach above the bar.
         What::Tip(_) => layout::above(st, ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+        w if beside(st, w) => layout::beside(st, ctx, p.from, s, views::clips::H),
         w if floats(st, w) => layout::popover(st, ctx, p.from, s),
         _ => layout::above(st, ctx, p.from, s, 10.0),
     }
@@ -505,7 +510,7 @@ impl Overlay {
     }
     /// Show that colour or take it away. A strip of glass comes above it.
     fn lay_ground(&mut self, st: &State) -> Result<()> {
-        let wanted = self.grounds(st).then(|| (self.band_place(st, 0.0), st.pal.solid));
+        let wanted = self.grounds(st).then(|| (self.band_place(st, 0.0), st.ground()));
         // Every picture comes by here, and hardly any of them changes this.
         if wanted == self.grounded {
             return Ok(());
@@ -665,7 +670,7 @@ impl Overlay {
         // Beside an upright bar a panel comes out of its island and goes back into it.
         let (side, scale) = (self.side, self.scale);
         let source = |w: &What, bar: &[(Island, Surface)]| {
-            let i = panel_owner(w).filter(|i| edge.upright() && *w != What::Start && side.shows(*i))?;
+            let i = panel_owner(w).filter(|i| edge.upright() && *w != What::Start && !beside(st, w) && side.shows(*i))?;
             let r = bar.iter().find(|b| b.0 == i).map(|b| b.1.rect)?;
             Some(Shape { rect: px(r, scale), radius: views::radius(st, &What::Island(i), (r.w, r.h)) * scale })
         };
@@ -861,6 +866,7 @@ impl Overlay {
                         What::Menu(_) => (p.from.x, p.from.y),
                         _ if anchor == (0.5, 0.5) => (r.cx(), r.cy()),
                         What::Switcher => foot(r),
+                        w if beside(st, w) => (p.from.cx().clamp(r.x, r.right()), if r.y > p.from.y { r.y } else { r.bottom() }),
                         _ => edge.turn((edge.turn(p.from.center_point()).0, edge.turn(foot(r)).1)),
                     };
                     // Alt+Tab has waited already, and somebody is waiting for it.
@@ -1646,6 +1652,24 @@ mod tests {
         // If the preview device is lost (`shown == false`), a refresh schedules recovery immediately.
         assert_eq!(plan_thumbs(&a, false, None, &[], t0 + Duration::from_secs(5), delay), ThumbPlan::Wait(t0 + Duration::from_secs(5) + delay));
         assert_eq!(plan_thumbs(&[], false, Some(t0 + delay), &a, t0, delay), ThumbPlan::Clear);
+    }
+    #[test]
+    fn the_list_leaves_the_bar_for_the_place_that_is_written_in() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        assert_eq!(grows_from(&st, &What::Clips), Some(Island::Pill));
+        let line = rect(900.0, 300.0, 1.0, 20.0);
+        st.beside = Some(line);
+        assert_eq!((grows_from(&st, &What::Clips), grows_from(&st, &What::Home)), (None, Some(Island::Pill)));
+        let sh = Gfx::fonts().unwrap();
+        let place = |st: &State| place_of(st, &sh, ctx, &Panel { what: What::Clips, monitor: 1, from: line }, None);
+        let small = place(&st);
+        assert_eq!((small.x, small.y), (900.0, 328.0));
+        // With a closer look at one of them it gets larger and stays on its side.
+        st.peek = true;
+        let large = place(&st);
+        assert!(large.w > small.w && large.h > small.h && large.y == small.y, "{large:?}");
     }
     #[test]
     fn floating_panels_leave_their_islands_in_place() {

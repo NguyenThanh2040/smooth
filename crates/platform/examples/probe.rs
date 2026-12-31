@@ -105,6 +105,7 @@ fn main() {
                 "{}",
                 match clipboard::read_changed(0, &mut 0) {
                     Some(clipboard::Clip::Text(t)) => format!("text, {} characters", t.chars().count()),
+                    Some(clipboard::Clip::Rich(t, l)) => format!("text, {} characters, {} bytes of looks", t.chars().count(), l.body.len()),
                     Some(clipboard::Clip::Files(f)) => format!("{} files", f.len()),
                     Some(clipboard::Clip::Image(p)) => format!("{p:?}"),
                     Some(clipboard::Clip::Png(b)) => format!("PNG, {} bytes", b.len()),

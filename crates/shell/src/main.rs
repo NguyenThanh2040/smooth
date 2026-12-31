@@ -30,7 +30,7 @@ use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
 
 const HELP: &str = "smooth [option]
-  (nothing)     start, or open the settings of the running copy
+  (nothing)     start, or open the settings of the running copy unless that is an older one
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
   --restore     bring the Windows taskbar back
@@ -88,8 +88,16 @@ fn main() {
 }
 
 fn run(trial: bool) {
-    let since = Instant::now();
+    let (mut since, mut looked) = (Instant::now(), trial);
     while !guard::alone() {
+        // Whoever opens a newer copy wants that one, and not to end the other first.
+        if !std::mem::replace(&mut looked, true) && update::older_runs() {
+            if let Some(pid) = win::call(win::Call::Quit) {
+                guard::ended(pid, Duration::from_secs(10));
+            }
+            since = Instant::now();
+            continue;
+        }
         // One that is about to end no longer answers. Then this one takes its place.
         if win::call(win::Call::Show).is_some() || since.elapsed() > Duration::from_secs(5) {
             return;

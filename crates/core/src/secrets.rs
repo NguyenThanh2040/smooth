@@ -1,5 +1,5 @@
 //! What must not lie around in a list of copied things: access keys, tokens, private keys. Only what is unmistakable;
-//! a missing entry in the list annoys more than one that nobody looks at.
+//! a missing entry in the list annoys more than one that nobody looks at. A password may stay, but not for all to read.
 
 /// How a key begins, and how long it is at least. Services give theirs a beginning of their own so that they can be found.
 const KEYS: [(&str, usize); 24] = [
@@ -38,6 +38,30 @@ pub fn looks_secret(text: &str) -> bool {
     // An address may have something of the kind in it, and is still an address.
     let words = head.split_whitespace().filter(|w| !w.contains("://"));
     private_key(head) || words.flat_map(|w| w.split(|c: char| !(c.is_ascii_alphanumeric() || "-_.".contains(c)))).any(key) || bearer(head) || given(head)
+}
+
+/// Whether somebody could have chosen this as a password: one word with letters, digits and signs mixed. It is only shown
+/// as dots then, so this may be wrong now and then, but not about what people copy every day.
+pub fn looks_like_password(text: &str) -> bool {
+    let t = text.trim();
+    // Nothing longer is typed by hand. A book is not to be read for this.
+    if !(8..=64).contains(&t.len()) || !t.bytes().all(|b| b.is_ascii_graphic()) {
+        return false;
+    }
+    let has = |f: fn(&u8) -> bool| t.bytes().any(|b| f(&b));
+    let mixed = has(u8::is_ascii_alphabetic) && has(u8::is_ascii_digit) && t.contains(|c: char| "!@#$%^&*?~".contains(c));
+    // Paths, code, tags and formulas.
+    let code = t.contains(|c: char| "/\\(){}[]<>;\"'`|".contains(c)) || t.starts_with(['=', '$', '-', '.', '&']);
+    // `--size=1`, `a&&b`, `x=1&y=2`
+    let joined = t.contains(['=', ':', ',']) || t.contains("&&");
+    // `someone1@mail.example`, `@someone_1`, `package@1.2.3`, `#1234567a`
+    let site = |at: &str| at.rsplit_once('.').is_some_and(|(_, end)| end.len() > 1 && end.bytes().all(|b| b.is_ascii_alphabetic()));
+    let mail = t.split_once('@').is_some_and(|(name, at)| name.is_empty() || version(at) || site(at));
+    let color = t.strip_prefix('#').is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_hexdigit()));
+    mixed && !code && !joined && !mail && !color
+}
+fn version(t: &str) -> bool {
+    t.contains('.') && t.trim_start_matches(['^', '~', 'v']).starts_with(|c: char| c.is_ascii_digit())
 }
 
 /// The beginning of a private key, with something behind it.
@@ -164,6 +188,42 @@ mod tests {
             "The file begins with -----BEGIN PRIVATE KEY----- and ends with -----END PRIVATE KEY-----.",
         ] {
             assert!(!looks_secret(t), "{t}");
+        }
+    }
+    #[test]
+    fn a_password_is_told_from_other_words() {
+        for t in ["Summer2026!", " Summer2026! \r\n", "p4ss#word", "Tr0ub4dor&3", "abc@12345", "Correct-Horse-7-Battery!", "x7$Kq!9vLm2^Zt"] {
+            assert!(looks_like_password(t), "{t}");
+        }
+        let long = format!("Summer2026!{}", "a".repeat(64));
+        for t in [
+            "",
+            "Hello there!",
+            "Meet me at 8 o'clock!",
+            "Sumer1!",
+            "password",
+            "12345678!",
+            "Wonderful!",
+            "0901234567",
+            "someone1@mail.example",
+            "@someone_1999.vn",
+            "react@19.0.1",
+            "typescript@^5.4.2",
+            "#7aa2f7ff",
+            "https://a.example/?id=1&x=2!",
+            r"C:\Users\Eva1!",
+            "/usr/lib/a1!",
+            "=SUM(A1:B2)*2",
+            "$A$1*$B$10",
+            "f(x)*2+y^2",
+            "a=1&b=2&c=3",
+            "x1&&y2&&z3",
+            "550e8400-e29b-41d4-a716-446655440000",
+            "Tệp-2026!",
+            "Summer2026! and more",
+            &long,
+        ] {
+            assert!(!looks_like_password(t), "{t}");
         }
     }
     #[test]

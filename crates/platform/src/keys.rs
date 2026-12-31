@@ -497,9 +497,9 @@ pub fn again(k: VIRTUAL_KEY) {
         SendInput(&[press(k, false), press(k, true)], size_of::<INPUT>() as i32);
     }
 }
-/// Is Ctrl or Shift held? Windows tells everybody, also those without the keyboard.
-pub fn modified() -> bool {
-    held(&[VK_CONTROL, VK_SHIFT])
+/// Are Ctrl and Shift held? Windows tells everybody, also those without the keyboard.
+pub fn modified() -> (bool, bool) {
+    (held(&[VK_CONTROL]), held(&[VK_SHIFT]))
 }
 /// Whether we hear of keys that go to other programs.
 pub fn heard() -> bool {

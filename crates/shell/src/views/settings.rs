@@ -4,6 +4,7 @@ use super::welcome::mark;
 use crate::ask::{Outcome, Who};
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::{readable, rgb, Color};
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{capital, english, percent, plural, tr, weekday_alone};
@@ -377,6 +378,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.distance",
             "bar.backing",
             "bar.backdrop",
+            "bar.backdrop_color",
+            "bar.backdrop_opacity",
             "bar.locked",
             "bar.scrolling",
         ],
@@ -483,8 +486,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
-        Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
-        Page::About => &["general.updates"],
+        Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.hide_passwords", "feeds.forget_days", "feeds.remember"],
+        Page::About => &["general.updates", "general.auto_update"],
     }
 }
 /// What starts over with a page and what that is called. With About it is everything that is on a page.
@@ -688,6 +691,9 @@ fn bar(l: &mut List) {
         // Under a strip of glass that is always there nobody would see it.
         if cfg.bar.takes_backdrop() {
             l.toggle(tr("Solid background behind the bar"), tr("Hides the wallpaper in the space kept for the bar"), cfg.bar.backdrop, |c| c.bar.backdrop ^= true);
+            if cfg.bar.backdrop && st.contrast.is_none() {
+                ground(l);
+            }
         }
     }
     hiding_note(l, cfg.bar.hide);
@@ -1348,6 +1354,7 @@ fn privacy(l: &mut List) {
     l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
     if cfg.feeds.clipboard {
         l.toggle(tr("Leave out keys and tokens"), tr("Text that looks like an access key or a private key is not remembered"), cfg.feeds.skip_secrets, |c| c.feeds.skip_secrets ^= true);
+        l.toggle(tr("Hide passwords"), tr("What looks like one is shown as dots until you enlarge it"), cfg.feeds.hide_passwords, |c| c.feeds.hide_passwords ^= true);
     }
     // Things can also be dragged there while copying is not remembered.
     l.pick(tr("Forget copied things after"), tr("What you keep stays"), picks!(cfg.feeds.forget_days, feeds.forget_days; tr("Never") => 0, tr("1 day") => 1, tr("1 week") => 7, tr("1 month") => 30));
@@ -1379,7 +1386,13 @@ fn about(l: &mut List) {
         (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
         (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
     }
-    l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+    let (looks, alone) = (cfg.general.updates, cfg.general.auto_update);
+    let asks = if looks && alone { "" } else { tr("Asks GitHub a few times a day; nothing is installed by itself") };
+    l.toggle(tr("Look for new versions"), asks, looks, |c| c.general.updates ^= true);
+    if looks {
+        let when = tr("While nobody uses the computer. If a new one does not start, the old one comes back");
+        l.toggle(tr("Install new versions by itself"), when, alone, |c| c.general.auto_update ^= true);
+    }
     l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
 }
@@ -1389,39 +1402,46 @@ const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "use
 
 fn accent(l: &mut List) {
     let st = l.ui.st;
-    let cur = st.cfg.look.accent.clone();
-    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
+    let windows = st.look.accent.map_or(st.accent, |c| readable(rgb(c)));
+    let own = [("", "A", tr("Automatic"), st.accent), ("windows", "W", tr("As in Windows"), windows)];
+    let plain = ["#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf", "#ffffff"];
+    swatches(l, tr("Accent"), tr("Automatic follows the wallpaper"), &st.cfg.look.accent, own, plain, |c, v| c.look.accent = v.into());
+}
+/// How the plain colour behind the bar looks.
+fn ground(l: &mut List) {
+    let st = l.ui.st;
+    let bar = &st.cfg.bar;
+    let own = [("", "A", tr("Automatic"), st.pal.solid), (Bar::ACCENT, "", tr("Accent"), st.pal.accent)];
+    let plain = ["#000000", "#1f2937", "#1e3a5f", "#14403a", "#3b2a5c", "#5b2333", "#6b7280", "#d6d3d1", "#ffffff"];
+    swatches(l, tr("Colour of the background"), "", &bar.backdrop_color, own, plain, |c, v| c.bar.backdrop_color = v.into());
+    let at = (bar.backdrop_opacity - Bar::OPACITY_MIN) / (100.0 - Bar::OPACITY_MIN);
+    l.amount(tr("Opacity of the background"), &percent(bar.backdrop_opacity), at, Slide::Ground);
+}
+/// What is written down for a colour that is not always the same, the letter on it, its name, and what it is now.
+type Named = (&'static str, &'static str, &'static str, Color);
+/// A row of colours to choose from.
+fn swatches(l: &mut List, title: &str, sub: &str, cur: &str, own: [Named; 2], plain: [&'static str; 9], set: fn(&mut Config, &str)) {
+    let Some(q) = l.row(title, sub, 321.0) else { return };
     let c = l.ui.c;
-    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf", "#ffffff"];
     let mut x = q.right();
-    for hex in choices.iter().rev() {
+    let plain = plain.into_iter().filter_map(|hex| Some((hex, "", hex, Color::parse(hex)?)));
+    let all: Vec<Named> = own.into_iter().chain(plain).collect();
+    for (value, letter, name, color) in all.into_iter().rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
         x -= 29.0;
-        let letter = match *hex {
-            "" => "A",
-            "windows" => "W",
-            _ => "",
-        };
-        let own = st.look.accent.filter(|_| *hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
-        let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
-        l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
-        if *hex == "#ffffff" {
-            // It would be lost on light glass.
+        l.ui.p.circle(r.cx(), r.cy(), 10.0, color);
+        let light = color.luminance();
+        if !(0.05..0.85).contains(&light) {
+            // It would be lost on glass that is as light or as dark.
             l.ui.p.ring(r.cx(), r.cy(), 9.6, 1.0, 1.0, c.faint, c.faint);
         }
         if !letter.is_empty() {
-            l.ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
+            l.ui.center(letter, r, 11.0, 600, if light > 0.2 { rgb(0x101014) } else { Color::WHITE });
         }
-        if *hex == cur {
+        if value == cur {
             l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
         }
-        let v = hex.to_string();
-        let name = match *hex {
-            "" => tr("Automatic"),
-            "windows" => tr("As in Windows"),
-            _ => hex,
-        };
-        l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+        l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| set(c, value)))).role = Role::Radio(value == cur);
     }
 }
 

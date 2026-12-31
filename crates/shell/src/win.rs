@@ -738,6 +738,12 @@ pub fn cancel_ime(h: isize) {
 pub fn there() -> bool {
     unsafe { FindWindowW(HOST, &home()).is_ok() }
 }
+/// The process of the instance that is already running.
+pub fn pid() -> Option<u32> {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(FindWindowW(HOST, &home()).ok()?, Some(&mut pid)) };
+    Some(pid).filter(|p| *p != 0)
+}
 /// Send a request to the instance that is already running.
 pub fn call(c: Call) -> Option<u32> {
     unsafe {

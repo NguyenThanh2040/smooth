@@ -12,10 +12,38 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Clip {
     Text(String),
+    /// With the fonts, colours and tables it was copied with.
+    Rich(String, Looks),
     Files(Vec<String>),
     Image(Pixels),
     /// A picture as a PNG file has it, with whatever is transparent in it.
     Png(Vec<u8>),
+}
+
+/// How a text looks, in the words of another program: as a piece of a web page, or as one of a document. Never changed, only
+/// handed on: the page counts its own bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Looks {
+    pub page: bool,
+    pub body: Vec<u8>,
+}
+impl Looks {
+    /// More than this is a book with pictures, and those were only lent.
+    const MOST: usize = 2_000_000;
+    fn name(page: bool) -> PCWSTR {
+        match page {
+            true => w!("HTML Format"),
+            false => w!("Rich Text Format"),
+        }
+    }
+    /// The page is what Windows keeps in its own list, and nearly everybody takes it. A program may have to make the other one
+    /// first, so it is only asked for that if there is no page.
+    fn read() -> Option<Looks> {
+        [true, false].into_iter().find_map(|page| {
+            let f = unsafe { RegisterClipboardFormatW(Looks::name(page)) };
+            has(f).then(|| up_to(f, Looks::MOST)).flatten().map(|body| Looks { page, body })
+        })
+    }
 }
 
 struct Open;
@@ -75,6 +103,13 @@ pub unsafe fn text_in(g: HGLOBAL) -> Option<String> {
 }
 fn bytes(format: u32) -> Option<Vec<u8>> {
     unsafe { copy(HGLOBAL(GetClipboardData(format).ok()?.0)) }
+}
+/// Nothing at all if it is more than that, or empty.
+fn up_to(format: u32, most: usize) -> Option<Vec<u8>> {
+    unsafe {
+        let g = HGLOBAL(GetClipboardData(format).ok()?.0);
+        (1..=most).contains(&GlobalSize(g)).then(|| copy(g)).flatten()
+    }
 }
 unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
     unsafe {
@@ -143,7 +178,11 @@ fn read_open() -> Option<Clip> {
             return Some(Clip::Files(dropped(d))).filter(|c| *c != Clip::Files(vec![]));
         }
         if has(CF_UNICODETEXT.0 as u32) {
-            return text_in(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0)).map(Clip::Text);
+            let t = text_in(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0))?;
+            return Some(match Looks::read() {
+                Some(l) => Clip::Rich(t, l),
+                None => Clip::Text(t),
+            });
         }
         // The usual bitmap knows nothing of transparency.
         let png = RegisterClipboardFormatW(PNG);
@@ -262,8 +301,14 @@ fn write_as(owner: isize, c: &Clip, secret: bool) -> bool {
                 }
             }
         }
+        let words = |t: &str| put(CF_UNICODETEXT.0 as u32, &t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<_>>());
         match c {
-            Clip::Text(t) => put(CF_UNICODETEXT.0 as u32, &t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<_>>()),
+            Clip::Text(t) => words(t),
+            // The best first, as whoever pastes may take the first that it knows.
+            Clip::Rich(t, l) => {
+                put(RegisterClipboardFormatW(Looks::name(l.page)), &l.body);
+                words(t)
+            }
             Clip::Files(f) => {
                 // DROPFILES: offset 20, unicode names, a double zero at the end.
                 let mut b = vec![0u8; 20];

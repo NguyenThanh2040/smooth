@@ -210,6 +210,23 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     edge.place((ctx.w, ctx.h), Seat { at, len, off: inset, deep })
 }
 
+/// How far a panel stays from the line somebody is writing on.
+const BESIDE: f32 = 8.0;
+/// Next to `b`, where somebody is writing, and never over it: below that if the panel has `least` there or more than above, and
+/// otherwise above, the way one looks through a list. It is no taller than there is room for.
+pub fn beside(st: &State, ctx: Ctx, b: Rect, (w, h): (f32, f32), least: f32) -> Rect {
+    let near = |edge: Edge| if st.cfg.bar.edge == edge { strip(st) + MARGIN } else { MARGIN };
+    let (left, top) = (near(Edge::Left), near(Edge::Top));
+    let (right, bottom) = (ctx.w - near(Edge::Right), ctx.h - near(Edge::Bottom));
+    let (over, under) = (b.y - BESIDE - top, bottom - b.bottom() - BESIDE);
+    let below = under >= least || under >= over;
+    // On a screen that low it has to lie on something.
+    let (w, h) = (w.min(right - left).max(1.0), h.min(if below { under } else { over }.max(160.0)));
+    let x = if st.rtl { b.right() - w } else { b.x };
+    let y = if below { b.bottom() + BESIDE } else { b.y - BESIDE - h };
+    rect(x.clamp(left, (right - w).max(left)).round(), y.clamp(top, (bottom - h).max(top)).round(), w, h.floor())
+}
+
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let (edge, screen) = (st.cfg.bar.edge, (ctx.w, ctx.h));
@@ -620,6 +637,32 @@ mod tests {
         assert_eq!(anchored(&What::Widget(Island::Apps), button, &rest), button);
     }
 
+    #[test]
+    fn a_list_never_lies_on_what_is_being_written() {
+        let (ctx, mut st) = screen(1536.0, 864.0);
+        let (size, least) = ((372.0, 420.0), 420.0);
+        for edge in [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right] {
+            st.cfg.bar.edge = edge;
+            for y in [0.0, 40.0, 300.0, 430.0, 600.0, 760.0, 840.0] {
+                for x in [0.0, 700.0, 1530.0] {
+                    let line = rect(x, y, 1.0, 20.0);
+                    let r = beside(&st, ctx, line, size, least);
+                    assert!(on_screen(ctx, r) && apart(r, line), "{edge:?} {line:?} {r:?}");
+                    assert!(r.h > 300.0, "{edge:?} {line:?} {r:?}");
+                }
+            }
+        }
+        st.cfg.bar.edge = Edge::Bottom;
+        // Where there is room it opens below, as tall as it is, and begins where the text goes on.
+        let line = rect(300.0, 200.0, 1.0, 20.0);
+        assert_eq!(beside(&st, ctx, line, size, least), rect(300.0, 228.0, 372.0, 420.0));
+        // Something larger opens on the same side.
+        assert_eq!(beside(&st, ctx, line, (640.0, 900.0), least).y, 228.0);
+        let low = rect(300.0, 700.0, 1.0, 20.0);
+        assert_eq!(beside(&st, ctx, low, size, least), rect(300.0, 272.0, 372.0, 420.0));
+        st.rtl = true;
+        assert_eq!(beside(&st, ctx, line, size, least).x, MARGIN, "to the left of it, as far as there is room");
+    }
     #[test]
     fn panels_and_menus_stay_on_the_screen() {
         let (ctx, mut st) = screen(1366.0, 768.0);

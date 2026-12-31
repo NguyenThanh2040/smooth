@@ -4,9 +4,9 @@
 use crate::jobs::{Link, Msg};
 use crate::{guard, win};
 use smooth_core::i18n::tr;
-use smooth_core::release::{self, Memory, Release, ANSWER, LARGEST, REPO};
+use smooth_core::release::{self, Memory, Release, Version, ANSWER, LARGEST, REPO};
 use smooth_core::store;
-use smooth_platform::util::{sha256, thread};
+use smooth_platform::util::{process_path, sha256, thread};
 use smooth_platform::web;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -118,6 +118,14 @@ fn make_room(old: &Path, time: Duration) {
         std::thread::sleep(Duration::from_millis(200));
     }
 }
+/// Is the copy that is running already an older one than this?
+pub fn older_runs() -> bool {
+    let exe = win::pid().and_then(process_path);
+    exe.and_then(|e| says(Path::new(&e))).and_then(|t| version(&t)).is_some_and(|v| v < Version::own())
+}
+fn version(said: &str) -> Option<Version> {
+    Version::parse(said.strip_prefix(smooth_core::APP)?)
+}
 /// What a program answers to `--version`, if it does so within a moment.
 fn says(exe: &Path) -> Option<String> {
     let mut p = Command::new(exe).arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
@@ -186,6 +194,12 @@ mod tests {
         let exe = Path::new(r"C:\Some.folder\smooth.exe");
         assert_eq!(new(exe), Path::new(r"C:\Some.folder\smooth.new.exe"));
         assert_eq!(old(exe).with_extension("").with_extension("exe"), exe);
+    }
+    #[test]
+    fn understands_what_another_copy_says() {
+        assert_eq!(version("Smooth 0.7.3"), Some(Version(0, 7, 3)));
+        assert_eq!([version(""), version("Smooth"), version("Something 0.7.3"), version("Smooth 1")], [None; 4]);
+        assert_eq!(version(&format!("{} {}", smooth_core::APP, Version::own())), Some(Version::own()));
     }
     /// Two updates in a row: the second one waits for the watch of the first to end.
     #[test]

@@ -429,6 +429,8 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    /// And put them in place while nobody uses the computer.
+    pub auto_update: bool,
 }
 
 /// Alt+Tab, unless it is left to Windows.
@@ -498,6 +500,10 @@ pub struct Bar {
     pub backing: Backing,
     /// A plain strip behind the islands, over the reserved space, instead of the wallpaper.
     pub backdrop: bool,
+    /// Its colour: that of the glass if empty, `accent`, or `#rrggbb`.
+    pub backdrop_color: String,
+    /// How much of the wallpaper it covers, in per cent.
+    pub backdrop_opacity: f32,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -770,6 +776,10 @@ impl Bar {
         self.growth = if self.growth.is_finite() { self.growth.clamp(Bar::GROWTH_MIN, Bar::GROWTH_MAX) } else { 1.4 };
         self.recent = self.recent.min(Bar::RECENT_MAX);
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.backdrop_opacity = if self.backdrop_opacity.is_finite() { self.backdrop_opacity.clamp(Bar::OPACITY_MIN, 100.0).round() } else { 100.0 };
+        if self.backdrop_color != Bar::ACCENT && Color::parse(&self.backdrop_color).is_none() {
+            self.backdrop_color.clear();
+        }
     }
 }
 
@@ -829,6 +839,10 @@ impl Bar {
     pub const ICON_SIZE_MAX: f32 = 32.0;
     pub const GROWTH_MIN: f32 = 1.1;
     pub const GROWTH_MAX: f32 = 1.8;
+    /// Below that nobody could tell what still takes the clicks there.
+    pub const OPACITY_MIN: f32 = 20.0;
+    /// For `backdrop_color`: the colour that stands out everywhere else.
+    pub const ACCENT: &str = "accent";
     pub const RECENT_MAX: u8 = 5;
 
     /// Whether panels open beside the bar and leave the islands where they are. Next to an upright one they always do: most
@@ -1050,6 +1064,8 @@ pub struct Feeds {
     pub clipboard: bool,
     /// Leave out what looks like a key, a token or a private key.
     pub skip_secrets: bool,
+    /// Show only dots for what looks like a password.
+    pub hide_passwords: bool,
     /// Days after which it is forgotten, except for what is kept; 0 for never.
     pub forget_days: u32,
     /// How many texts and files are remembered; pictures are fewer, see `Stash::pictures`.
@@ -1109,6 +1125,7 @@ impl Default for General {
             second_calendar: Calendar::Off,
             welcomed: false,
             updates: true,
+            auto_update: false,
         }
     }
 }
@@ -1153,6 +1170,8 @@ impl Default for Bar {
             distance: 8.0,
             backing: Backing::Off,
             backdrop: false,
+            backdrop_color: String::new(),
+            backdrop_opacity: 100.0,
             icon_size: 26.0,
             magnify: true,
             growth: 1.4,
@@ -1311,7 +1330,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true, skip_secrets: true, forget_days: 0, remember: Stash::OTHERS }
+        Self { github: String::new(), calendars: vec![], clipboard: true, skip_secrets: true, hide_passwords: true, forget_days: 0, remember: Stash::OTHERS }
     }
 }
 
@@ -1909,5 +1928,9 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+        let ground = |v: &str| Config::parse(&format!("[bar]\n{v}\n")).bar;
+        assert_eq!(["backdrop_opacity = 60", "backdrop_opacity = 0", "backdrop_opacity = nan"].map(|v| ground(v).backdrop_opacity), [60.0, 20.0, 100.0]);
+        let colors = ["backdrop_color = \"accent\"", "backdrop_color = \"#1e293b\"", "backdrop_color = \"dark\""];
+        assert_eq!(colors.map(|v| ground(v).backdrop_color), ["accent", "#1e293b", ""]);
     }
 }

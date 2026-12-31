@@ -369,8 +369,9 @@ impl App {
                 self.st.only = key;
                 self.dirty |= topic::VIEW;
             }
-            Act::Paste(id) => self.paste(id),
-            Act::StashCopy(id) => self.copy_item(id),
+            Act::Paste(id) => self.paste(id, false),
+            Act::PastePlain(id) => self.paste(id, true),
+            Act::StashCopy(id) => self.copy_item(id, false),
             Act::Words(path) => {
                 self.close(true);
                 jobs::words(&self.link, path);

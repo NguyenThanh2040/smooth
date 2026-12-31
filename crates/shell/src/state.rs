@@ -4,7 +4,7 @@ use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::calendars::{self, Day};
 use smooth_core::color::{Color, Contrast, Palette};
-use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
+use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Bar, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -14,11 +14,13 @@ use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
 use smooth_core::lyrics::{self, Line};
 use smooth_core::release::{Release, Version};
+use smooth_core::secrets::looks_like_password;
 use smooth_core::start::{Folder, StartPins, Tile};
-use smooth_core::stash::{Sort, Stash};
+use smooth_core::stash::{Sort, Stash, StashItem, StashKind};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::{Aside, Task};
 use smooth_core::usage::Plan;
+use smooth_core::Rect;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::cell::{Cell, RefCell};
@@ -201,6 +203,8 @@ pub enum Slide {
     Recent,
     Distance,
     Size,
+    /// How much the plain colour behind the bar covers.
+    Ground,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -307,6 +311,8 @@ pub enum Act {
     Only(Option<String>),
     /// Copy it and put it where the user was writing.
     Paste(u64),
+    /// The same with nothing but the words.
+    PastePlain(u64),
     StashCopy(u64),
     StashPin(u64),
     StashDelete(u64),
@@ -760,6 +766,8 @@ pub struct State {
     pub selected: usize,
     /// What is selected in that list has all the room.
     pub peek: bool,
+    /// Where somebody is writing, on the screen that list is on, if it opens next to that and not at the bar.
+    pub beside: Option<Rect>,
     /// Whether Windows can read words in pictures; asked when it first matters.
     pub reads: Option<bool>,
     pub screen_day: i64,
@@ -953,6 +961,7 @@ impl State {
             sort: Sort::All,
             selected: 0,
             peek: false,
+            beside: None,
             reads: None,
             screen_day: 0,
             wifi_ask: None,
@@ -989,6 +998,20 @@ impl State {
             Saving::Always => true,
             Saving::Never => false,
         }
+    }
+    /// Whether only dots are to be seen of this, as it looks like a password.
+    pub fn hides(&self, i: &StashItem) -> bool {
+        self.cfg.feeds.hide_passwords && matches!(&i.kind, StashKind::Text(t) if looks_like_password(t))
+    }
+    /// The plain colour behind the bar, which may let some of the wallpaper through.
+    pub fn ground(&self) -> Color {
+        // The colours of a contrast theme are there so that somebody can see.
+        if self.contrast.is_some() {
+            return self.pal.solid;
+        }
+        let bar = &self.cfg.bar;
+        let own = if bar.backdrop_color == Bar::ACCENT { Some(self.pal.accent) } else { Color::parse(&bar.backdrop_color) };
+        own.unwrap_or(self.pal.solid).alpha(bar.backdrop_opacity / 100.0)
     }
     /// The colours for everything.
     pub fn colour(&mut self, dark: bool, accent: Color) {
@@ -1508,6 +1531,34 @@ pub mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.apps = apps;
         st
+    }
+    #[test]
+    fn the_plain_colour_behind_the_bar_can_be_chosen() {
+        let mut st = with(vec![]);
+        assert_eq!(st.ground(), st.pal.solid);
+        st.cfg.bar.backdrop_opacity = 40.0;
+        assert_eq!(st.ground(), st.pal.solid.alpha(0.4));
+        st.cfg.bar.backdrop_color = Bar::ACCENT.into();
+        assert_eq!(st.ground(), st.pal.accent.alpha(0.4));
+        st.cfg.bar.backdrop_color = "#102030".into();
+        assert_eq!(st.ground(), smooth_core::color::rgb(0x102030).alpha(0.4));
+        // Not where Windows says what everything looks like.
+        let [window, text, highlight, highlight_text, link] = [0x000000, 0xffffff, 0xd6b4fd, 0x2b2b2b, 0x8080ff].map(smooth_core::color::rgb);
+        st.contrast = Some(Contrast { window, text, highlight, highlight_text, link });
+        st.colour(true, st.accent);
+        assert_eq!(st.ground(), st.pal.solid);
+    }
+    #[test]
+    fn a_password_on_the_list_is_only_hinted_at() {
+        let mut st = with(vec![]);
+        st.stash.push(StashKind::Text("Summer2026!".into()), 1, None);
+        st.stash.push(StashKind::Text("Meet at the north entrance".into()), 2, None);
+        let title = |st: &State, i: usize| crate::views::clips::title(st, &st.stash.items[i]);
+        assert_eq!([0, 1].map(|i| title(&st, i)), ["Meet at the north entrance", "Su••••••••"]);
+        // Whoever knows it still finds it.
+        assert_eq!(st.stash.find("summer2026", Sort::All).len(), 1);
+        st.cfg.feeds.hide_passwords = false;
+        assert_eq!(title(&st, 1), "Summer2026!");
     }
     #[test]
     fn movement_and_saving_follow_windows_unless_told_otherwise() {

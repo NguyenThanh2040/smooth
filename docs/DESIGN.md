@@ -234,13 +234,23 @@ computer, shows nothing. It does not help against programs of the same user. Wha
 program is to see, because it is dragged out, opened, drawn on or shown in its folder, becomes an ordinary file before that and stays one: nobody
 knows how long the other program comes back to it. A list that cannot be opened is put aside as `stash.bad`.
 
+Text is kept with its looks, as Windows does in its own list: the piece of a web page that nearly every program leaves with it, or else the piece of a
+document, up to 2 MB, sealed in a folder like that of a picture. Nothing in it is changed, because such a page counts its own bytes. Dragging, and pasting as
+plain text, leave it out.
+
 Text that looks like an access key, a token or a private key is not remembered (`core/secrets.rs`). The patterns are few and strict: a commit, an address
-or a page about passwords has to stay. The text in a picture is read by Windows on this computer (`platform/ocr.rs`), and QR codes are made by
+or a page about passwords has to stay. What only looks like a password somebody chose stays too, but the list shows two letters and dots until it is
+enlarged. The text in a picture is read by Windows on this computer (`platform/ocr.rs`), and QR codes are made by
 `core/qr.rs`, at the lowest level of correction and up to 858 bytes: more would be too fine for the camera of a phone.
 
 Pasting is a short wait rather than an action. The thing goes on the clipboard, the window from before gets the keyboard back, and Ctrl+V is only
 pressed once that window has had it for a moment and *every key is up*. An Enter still held down would repeat in the other window, and in a chat that
 sends the message. If the window does not come, or runs as administrator, it stays with copying, and the pill says so.
+
+The list opens next to the line that is being written, never on it, and below it if there is room (`layout::beside`). The window in front is asked where
+that is (`platform/caret.rs`), on a thread, because it may take its time: first for the caret Windows draws for it, then for the one that programs like
+browsers describe to screen readers, and last for the field with the keyboard. A browser is spared the last question: it would begin to describe all of its
+pages, and get slow. Without an answer after 220 milliseconds the list opens at the bar.
 
 The list does not take the keyboard from the window in front. Explorer closes the field for the new name of a file as soon as its window loses it, and
 nothing brings that back. So the hook passes on the keys a list needs (`keys::LISTING`), and what repeats of an Enter that chose something never gets to
@@ -592,7 +602,8 @@ process means nothing. An app counts as gone when its entry is, and only then do
 ## Updating
 
 `shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each
-version once. It never installs anything by itself.
+version once. It installs one by itself only for whoever has switched that on: when no key and no mouse was touched for five minutes, nothing fills the
+screen and no panel is open. A version that did not start is left alone from then on (`Memory::skip`), and a download that failed waits for six hours.
 
 A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `smooth.exe` in this repository with a
 SHA-256 sum. A program built for ARM64 looks for `smooth-arm64.exe` instead, so neither takes the file of the other. The sum is the one GitHub works
@@ -611,6 +622,11 @@ A running program cannot be overwritten, but it can be renamed. So:
    windows by then, the names are changed back, the old version starts, and says what happened.
 4. The new copy deletes `smooth.old.exe` once that is over.
 
+Somebody may have installed a copy and run another one from the folder it was downloaded to. An update changes the one that runs, and Windows would start
+the old one the next time. So 40 seconds after a good start a copy that is newer than the installed one takes its place there (`install::renew`), and the
+entry for starting with Windows points to that. A newer copy that is opened while an older one runs ends that one. The other way round nothing happens, so
+that an older version can still be used when a newer one does not work.
+
 So two things have to stay as they are, because older versions rely on them: the name of the file in a release, and the answer to `--version`.
 
 ## Files
@@ -622,10 +638,10 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `config.toml` | settings; read again when somebody else changes it; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
 | `todos.json`, `events.json`, `stash.json`, `screen.json` | your data; `stash.json` is sealed |
 | `habits.json` | what was chosen in the search for which letters: the last 400, only apps, tools and pages of the settings |
-| `stash` | the pictures that were copied |
+| `stash` | the pictures that were copied, and the looks of texts |
 | `taskbar.txt` | there only while the taskbar is hidden |
 | `timer.json` | there only during an update: the timer that was running |
-| `update.json` | which version ran last, and which one you have been told about |
+| `update.json` | which version ran last, which one you have been told about, and which one did not start |
 | `claude.json`, `claude-….json` | the last plan limits Claude Code reported, one file for each account |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
 

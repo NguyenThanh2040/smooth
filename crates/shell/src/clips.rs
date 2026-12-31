@@ -2,7 +2,7 @@
 //! a screenshot in the pill.
 use crate::app::{file, App, Tick};
 use crate::icons::BIG;
-use crate::jobs::Copied;
+use crate::jobs::{self, Copied};
 use crate::overlay::Slot;
 use crate::state::*;
 use crate::surface::Place;
@@ -17,6 +17,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::secrets::looks_secret;
 use smooth_core::stash::{is_shot, Picture, Sort, Stash, StashKind};
+use smooth_platform::caret::Area;
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, clipboard, keys, util, vault, wins};
 use std::rc::Rc;
@@ -26,7 +27,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// On its way to where the user was writing.
 pub struct Pasting {
-    what: Option<StashKind>,
+    /// With the file that has its looks.
+    what: Option<(StashKind, Option<String>)>,
     to: isize,
     since: Instant,
     /// Since when that window has the keyboard.
@@ -54,6 +56,8 @@ pub struct Flight {
     /// It has not been seen yet.
     pub fresh: bool,
 }
+/// How long the window in front may take to say where somebody is writing, in milliseconds. Nobody waits longer for a list.
+const TELLS: u64 = 220;
 /// How long a screenshot stays after somebody looked at it, and after a drag that came to nothing.
 const LINGER: Duration = Duration::from_millis(2500);
 const AGAIN: Duration = Duration::from_secs(5);
@@ -71,7 +75,7 @@ pub fn sweep(stash: &Stash) {
         let Some(names) = names else { return };
         for p in smooth_core::stash::strays(&file("stash"), &names, &file("stash.bad"), std::time::SystemTime::now()) {
             for f in std::fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()) {
-                if f.extension().is_some_and(|e| e == "png" || e == "tmp") {
+                if f.extension().is_some_and(|e| ["png", "html", "rtf", "tmp"].iter().any(|k| e == *k)) {
                     let _ = std::fs::remove_file(f);
                 }
             }
@@ -95,13 +99,14 @@ impl App {
     }
     /// Something was copied somewhere.
     pub fn copied(&mut self, c: Copied) {
+        let text: &str = if let StashKind::Text(t) = &c.kind { t } else { "" };
         // A code that was just offered is already there.
-        if let (StashKind::Text(t), Some(code)) = (&c.kind, &self.st.code) {
-            if *t == code.digits {
-                return;
+        let offered = !text.is_empty() && self.st.code.as_ref().is_some_and(|code| text == code.digits);
+        if offered || !self.remembers(text) {
+            // Its looks were put aside for nothing.
+            if let Some(l) = c.looks.filter(|l| self.st.stash.items.iter().all(|i| i.looks.as_ref() != Some(l))) {
+                self.forget_pictures(vec![l]);
             }
-        }
-        if !self.remembers(if let StashKind::Text(t) = &c.kind { t } else { "" }) {
             return;
         }
         let shot = c.picture.is_some_and(|p| p.shot);
@@ -115,6 +120,9 @@ impl App {
             }
         }
         self.keep_as(c.kind, c.picture);
+        if let Some(old) = self.st.stash.dress(c.looks) {
+            self.forget_pictures(vec![old]);
+        }
         let Some(id) = self.st.stash.items.first().map(|i| i.id) else { return };
         if editing {
             self.sketch = Some(id);
@@ -155,7 +163,7 @@ impl App {
         let gone = self.st.stash.push(k, util::now(), p);
         self.forget_pictures(gone);
     }
-    /// The list has changed, and these pictures are no longer in it.
+    /// The list has changed, and these pictures and looks are no longer in it.
     pub fn forget_pictures(&mut self, gone: Vec<String>) {
         let ours = file("stash");
         for p in gone {
@@ -210,6 +218,44 @@ impl App {
         st.selected = at.unwrap_or(st.selected.min(st.clips.len().saturating_sub(1)));
         self.dirty |= topic::LISTS;
     }
+    /// Win+V: the list opens next to where somebody is writing, so the window in front is asked for that first. `false` if it
+    /// is to open and close at the bar, like everything else.
+    pub fn clips_beside(&mut self) -> bool {
+        if self.panel() == Some(&What::Clips) {
+            // Pressed again it goes, wherever the pointer is by now.
+            let beside = self.st.beside.is_some();
+            if beside {
+                self.close(true);
+            }
+            return beside;
+        }
+        if self.waiting(Tick::Caret) {
+            self.cancel(Tick::Caret);
+            return true;
+        }
+        let front = wins::foreground();
+        if front == 0 || self.game || self.run.hands_off || self.screens.iter().any(|s| s.input == front) {
+            return false;
+        }
+        jobs::caret(&self.link, front);
+        self.after(Tick::Caret, TELLS);
+        true
+    }
+    /// The answer to that, in pixels of the desktop, or none in time.
+    pub fn open_clips_at(&mut self, at: Option<Area>) {
+        let on = at.and_then(|(left, top, right, bottom)| {
+            let s = self.screen(util::monitor_at((left + right) / 2, (top + bottom) / 2))?;
+            let ((x, y), (right, bottom)) = (s.desktop_point(left, top), s.desktop_point(right, bottom));
+            Some((s.m.id, rect(x, y, right - x, bottom - y)))
+        });
+        match on {
+            Some((monitor, r)) => {
+                self.st.beside = Some(r);
+                self.open_from(What::Clips, Some(monitor), Some(r));
+            }
+            None => self.open(What::Clips, Some(self.here()), None),
+        }
+    }
     pub fn open_clips(&mut self) {
         self.st.drafts.insert(Field::Clips, TextBox::default());
         self.st.now = util::local_now();
@@ -248,7 +294,7 @@ impl App {
         }
     }
     /// The keyboard in the list; `false` when the key means nothing there.
-    pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) -> bool {
+    pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         if self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() {
             return false;
         }
@@ -278,6 +324,7 @@ impl App {
                 let text = self.st.drafts.get(&Field::Clips);
                 let act = match k {
                     VK_RETURN if ctrl => Act::StashCopy(id),
+                    VK_RETURN if shift => Act::PastePlain(id),
                     VK_RETURN => Act::Paste(id),
                     VK_P if ctrl => Act::StashPin(id),
                     VK_SPACE if !ctrl && self.st.draft(Field::Clips).is_empty() => Act::Peek,
@@ -339,8 +386,10 @@ impl App {
         let Some(h) = self.shown.panel.as_ref().filter(|p| p.what == What::Clips).and_then(|p| self.screen(p.monitor)).map(|s| s.input) else { return };
         if self.aloof {
             let moves = matches!(k, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_PRIOR | VK_NEXT | VK_HOME | VK_END | VK_RETURN | VK_ESCAPE | VK_DELETE | VK_BACK | VK_SPACE);
-            if moves && !keys::modified() {
-                return self.key_with(k, false, false);
+            let (ctrl, shift) = keys::modified();
+            // With Ctrl or Shift the others are about the text of the search.
+            if moves && (k == VK_RETURN || !ctrl && !shift) {
+                return self.key_with(k, ctrl, shift);
             }
             // It is to be written, and an input method may have a say in that.
             self.stay_aloof(false);
@@ -353,15 +402,18 @@ impl App {
 
     // Using it.
 
-    /// Put it on the clipboard, if it is still there.
-    fn put(&mut self, k: &StashKind) -> bool {
+    /// Put it on the clipboard, if it is still there, with its looks if that is their file.
+    fn put(&mut self, k: &StashKind, looks: Option<&str>) -> bool {
         // Automatic checks leave the user's clipboard alone.
         if self.run.hands_off {
             return true;
         }
         let clip = match k {
             StashKind::Code { code, .. } => return clipboard::write_secret(self.link_host(), code),
-            StashKind::Text(t) => Some(clipboard::Clip::Text(t.clone())),
+            StashKind::Text(t) => Some(match looks.and_then(jobs::looks) {
+                Some(l) => clipboard::Clip::Rich(t.clone(), l),
+                None => clipboard::Clip::Text(t.clone()),
+            }),
             StashKind::Files(f) => {
                 Some(f.iter().inspect(|f| vault::lend(f)).filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files)
             }
@@ -375,9 +427,10 @@ impl App {
             }
         }
     }
-    pub fn copy_item(&mut self, id: u64) {
-        let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
-        if self.put(&k) {
+    /// `plain`: without its looks.
+    pub fn copy_item(&mut self, id: u64, plain: bool) {
+        let Some((k, looks)) = self.item(id, plain) else { return };
+        if self.put(&k, looks.as_deref()) {
             self.keep(k);
             self.close(true);
             self.say(tr("Copied"), "");
@@ -398,26 +451,29 @@ impl App {
             Err(e) => self.say(tr("Windows could not read this picture"), &e),
         }
     }
-    /// Copy it, go back to the window the user was in, and press Ctrl+V there.
-    pub fn paste(&mut self, id: u64) {
-        let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
+    fn item(&self, id: u64, plain: bool) -> Option<(StashKind, Option<String>)> {
+        self.st.stash.get(id).map(|i| (i.kind.clone(), i.looks.clone().filter(|_| !plain)))
+    }
+    /// Copy it, go back to the window the user was in, and press Ctrl+V there. `plain`: without its looks.
+    pub fn paste(&mut self, id: u64, plain: bool) {
+        let Some((k, looks)) = self.item(id, plain) else { return };
         let to = self.before();
         // Windows does not pass keys on to a program that may do more than we may.
         if !wins::takes_paste(to) || wins::beyond(to) || self.run.hands_off {
-            return self.copy_item(id);
+            return self.copy_item(id, plain);
         }
         // Moving up is for when nobody is looking any more.
         self.close(false);
         self.keep(k.clone());
-        self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
+        self.pasting = Some(Pasting { what: Some((k, looks)), to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
     }
     /// The next step on the way. It waits for the keys that chose it to be released: an Enter that is
     /// still down would repeat in the other window, and in a chat that sends the message.
     pub fn go_on_pasting(&mut self) {
         let Some(mut p) = self.pasting.take() else { return };
-        if let Some(k) = p.what.take() {
-            if !self.put(&k) {
+        if let Some((k, looks)) = p.what.take() {
+            if !self.put(&k, looks.as_deref()) {
                 return;
             }
             // Beside the list it has had the keyboard all the time.
@@ -549,7 +605,7 @@ impl App {
                 let k = (200.0 / b.w as f32).min(150.0 / b.h as f32).min(1.0);
                 ((b.w as f32 * k).max(24.0), (b.h as f32 * k).max(24.0))
             }
-            None => ((self.gfx.shared.measure(&clips::title(&item), 13.0, 400, None).0 + 62.0).clamp(90.0, 280.0), 44.0),
+            None => ((self.gfx.shared.measure(&clips::title(&self.st, &item), 13.0, 400, None).0 + 62.0).clamp(90.0, 280.0), 44.0),
         };
         let (pw, ph) = ((w * scale).ceil() as u32, (h * scale).ceil() as u32);
         let (st, monitor) = (&self.st, self.st.monitor);
@@ -567,7 +623,7 @@ impl App {
                     let mut r = a.inset(7.0, 7.0);
                     clips::tile(&ui, &item, r.cut_left(30.0), 9.0);
                     r.cut_left(9.0);
-                    ui.text(&clips::title(&item), rect(r.x, r.y, r.w, r.h), 13.0, 400, c.text);
+                    ui.text(&clips::title(st, &item), rect(r.x, r.y, r.w, r.h), 13.0, 400, c.text);
                     ui.out = Default::default();
                 }
             }

@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.4
+
+### Riêng bản này
+
+- Bản nhớ tạm (Win+V) nhỏ gọn hơn nhiều và mở ngay cạnh dòng bạn đang gõ, không còn che mất ô đó. Nơi nào không cho biết con trỏ nằm ở đâu thì
+  nó mở ở thanh ứng dụng như trước. Phím cách hoặc nút hình con mắt phóng to mục đang chọn.
+- Dán từ bản nhớ tạm giữ nguyên phông chữ, màu và bảng, như khi chép từ Word, Excel hay trang web. Shift+Enter, hoặc "Dán dạng chữ trơn" trong menu
+  chuột phải, chỉ dán chữ.
+- Chuỗi trông giống mật khẩu chỉ hiện hai ký tự đầu và dấu chấm trong danh sách. Dán vẫn như thường, phóng to thì thấy rõ. Tắt được trong Cài đặt →
+  Quyền riêng tư.
+- Nền trơn có màu và độ đậm riêng, chọn trong Cài đặt → Thanh ứng dụng.
+- Smooth tự cài bản mới khi không ai dùng máy, nếu bạn bật trong Cài đặt → Giới thiệu. Mục này đang tắt sẵn. Bản mới không chạy được thì bản cũ trở lại.
+- Trên máy có hai bản Smooth, một bản đã cài và một bản tải về: bản đã cài được nâng lên bằng bản mới hơn đang chạy. Mở một bản mới hơn thì nó thay
+  luôn bản đang chạy, không cần thoát trước.
+
 ## 0.7.3
 
 ### Riêng bản này

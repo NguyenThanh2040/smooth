@@ -71,6 +71,8 @@ pub enum Tick {
     Fresh,
     /// Is the window beside the list still in front, and nothing else clicked?
     Aloof,
+    /// The window in front does not tell where somebody is writing.
+    Caret,
     /// Is anything covering a screen?
     Look,
     Cover,
@@ -166,6 +168,8 @@ const CODE: Duration = Duration::from_secs(45);
 const TOLD: Duration = Duration::from_millis(3500);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
+/// After so many seconds without a key or a move of the mouse nobody sits in front of the computer.
+const ALONE: u32 = 5 * 60;
 
 const CONFIG: &str = "config.toml";
 const TODOS: &str = "todos.json";
@@ -410,6 +414,8 @@ pub struct App {
     devices: Devices,
     /// About updates, from one run to the next.
     memory: Memory,
+    /// When a new version was last fetched without anybody asking for it.
+    fetched: Option<Instant>,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
     /// The windows that were ever listed and are still there. `None` before the first look.
@@ -575,6 +581,7 @@ impl App {
             config_at,
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
             memory: store::load(&crate::update::memory_file()),
+            fetched: None,
             pins_were: vec![],
             met: None,
             fresh: vec![],
@@ -923,6 +930,7 @@ impl App {
                 self.look_at_keyboard();
                 self.screen_time();
                 self.expire_clips();
+                self.update_alone();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Clock => {
@@ -1001,6 +1009,7 @@ impl App {
             }
             Tick::Fresh => self.clear_bar(),
             Tick::Aloof => self.look_beside(),
+            Tick::Caret => self.open_clips_at(None),
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
                     let ours = self.screens.iter().any(|s| s.input == p.holder);
@@ -1143,7 +1152,12 @@ impl App {
                 }
             }
             Tick::Clean if self.st.update.busy() => {}
-            Tick::Clean => crate::update::clean(),
+            Tick::Clean => {
+                crate::update::clean();
+                if !self.run.trial && !self.run.hands_off {
+                    util::thread("renew", crate::install::renew);
+                }
+            }
             Tick::Save => self.save(),
             Tick::Reread => self.reread(),
             Tick::Restyle => self.restyle(),
@@ -1745,6 +1759,11 @@ impl App {
                 };
             }
             Msg::Copied(c) => self.copied(c),
+            Msg::Caret(turn, at) => {
+                if jobs::CARET.counts(turn) && self.waiting(Tick::Caret) {
+                    self.open_clips_at(at);
+                }
+            }
             Msg::Brought(all, text) => self.brought(all, text),
             Msg::Downloaded(d) => self.downloaded(d),
             Msg::Dragged => self.drag_on(),
@@ -2716,6 +2735,13 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        if what == What::Clips {
+            self.st.beside = None;
+        }
+        self.open_from(what, monitor, from);
+    }
+    /// The same, with the list of what was copied where `State::beside` says.
+    pub fn open_from(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
             self.let_go();
@@ -2726,6 +2752,8 @@ impl App {
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
+        // Whoever opens something else by now no longer waits for the list.
+        self.cancel(Tick::Caret);
         // A screen that has just lost its bar cannot show anything.
         let monitor = monitor.filter(|m| self.screen(*m).is_some()).unwrap_or_else(|| match &self.shown.panel {
             Some(p) => p.monitor,
@@ -3472,6 +3500,23 @@ impl App {
                 return;
             }
             self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
+        }
+    }
+    /// Put a new version in place while nobody is there to be disturbed, for whoever wants that.
+    fn update_alone(&mut self) {
+        let g = &self.st.cfg.general;
+        if !g.updates || !g.auto_update || self.run.trial || self.run.hands_off {
+            return;
+        }
+        let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
+        // What did not work a moment ago would not work now.
+        let again = self.fetched.is_none_or(|t| t.elapsed() > Duration::from_millis(LOOK));
+        // Somebody may be looking without touching anything.
+        let there = util::idle_seconds() < ALONE || self.game || wins::fullscreen(wins::foreground()).is_some();
+        let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || self.pasting.is_some() || self.taking.is_some() || self.waiting(Tick::Caret);
+        if again && !there && !busy && self.memory.trusts(v) && !self.st.update.busy() {
+            self.fetched = Some(Instant::now());
+            self.act(Act::Update, self.keyboard());
         }
     }
     /// Written down at once, so that it goes on after an update, a restart of Windows or a crash.
