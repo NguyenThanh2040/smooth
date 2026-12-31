@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::fmt;
 
 /// Where releases come from. Not from `fursonek/smooth`, whose program lacks what was changed here and would take its place.
-pub const REPO: &str = "NguyenThanh2040/smooth-0.6.0";
+pub const REPO: &str = "NguyenThanh2040/smooth";
 /// The file of a release that is the program, for this processor. Older copies know the first name only.
 const FILE: &str = if cfg!(target_arch = "aarch64") { "smooth-arm64.exe" } else { "smooth.exe" };
 /// The file of a release that says what GitHub would answer about it, written by `.github/latest.py`.

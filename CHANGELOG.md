@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.5
+
+### Riêng bản này
+
+- Trang GitHub của bản này đổi tên thành "smooth". Từ bản này, Smooth tìm bản mới ở địa chỉ mới. Bản 0.7.4 trở về trước không nhận bản mới từ địa chỉ
+  đó, nên cần cài bản này một lần.
+
 ## 0.7.4
 
 ### Riêng bản này
